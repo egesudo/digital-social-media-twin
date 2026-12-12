@@ -12,7 +12,7 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 |---|---|---|
 | 1 | Mimari & plan | ✅ |
 | 2 | Altyazı alma hattı (URL → altyazı → temizleme → veritabanı) + REST API | ✅ |
-| 3 | RAG + persona sohbet (Claude API) | ⏳ |
+| 3 | RAG + persona sohbet (Claude API), kaynak/zaman damgası, doğrulama | ✅ |
 | 4 | Arayüz (TR/EN) | ⏳ |
 | 5 | Değerlendirme & optimizasyon | ⏳ |
 
@@ -29,7 +29,48 @@ py -m venv .venv
 copy .env.example .env
 ```
 
-`.env` dosyasını Not Defteri ile açıp (isteğe bağlı) `YOUTUBE_API_KEY` girin. Anahtar
+### Claude API erişimi (sohbet için gerekli)
+
+**Önerilen: tarayıcıyla giriş** (anahtar oluşturmak gerekmez). Anthropic CLI (`ant`) gerekir.
+Windows'ta hazır yükleyicisi yok:
+[github.com/anthropics/anthropic-cli/releases](https://github.com/anthropics/anthropic-cli/releases)
+sayfasındaki Windows zip'ini açıp `ant.exe`'yi PATH'e koyun (ya da Go kuruluysa
+`go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`). Sonra:
+
+```powershell
+ant auth login
+```
+
+Açılan sekmede Console hesabınızla (claude.ai hesabından ayrıdır, ayrı faturalanır) onaylayın.
+
+**Alternatif: API anahtarı.** [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys)
+→ anahtar oluşturun ve `.env` içine `ANTHROPIC_API_KEY=...` yazın. Anahtar yalnızca sunucuda
+kalır, tarayıcıya hiç gönderilmez. İkisinden birini yaptıktan sonra sunucuyu yeniden başlatın.
+
+> Claude Code kullanıyorsanız: Claude Code kendi `/login` oturumunun süresinin dolduğunu
+> söylerse önce `/login` yapın; aksi halde `ant auth login` ile girdiğiniz Console hesabına
+> geçip konuşmayı o hesaptan faturalayabilir.
+
+Varsayılan cevap modeli **Claude Opus 5.5** (≈ 0,02–0,04 $ / cevap). Daha ucuz seçenek:
+`.env` içinde `LLM_ANSWER_MODEL=claude-sonnet-5-5` (≈ yarı maliyet). Takip sorularını arama
+sorgusuna çevirmek için çok ucuz **Haiku 5.5** kullanılır. Gerçek maliyet:
+`GET /api/v1/stats/usage`.
+
+### Gömme (embedding) modeli: tek seferlik indirme
+
+```powershell
+.venv\Scripts\python scripts\prepare_models.py
+```
+
+`intfloat/multilingual-e5-large` modelini (~2,2 GB, Türkçe + İngilizce) `data/models`
+klasörüne indirir ve test eder; internet ve disk durumuna göre birkaç dakika sürer.
+`--claude` eklerseniz Claude erişimini de tek, çok küçük bir istekle (< 0,001 $) dener.
+Diskiniz kısıtlıysa `.env` içinde daha küçük bir model seçebilirsiniz (bkz. `.env.example`);
+model değiştirince `POST /api/v1/personas/{id}/reindex` çalıştırın.
+
+### YouTube Data API (isteğe bağlı)
+
+`.env` dosyasını Not Defteri ile açıp `YOUTUBE_API_KEY` girin. Anahtar
 olmadan tekil video linkleri çalışır; **kanal** linkleri için anahtar gerekir
 (Google Cloud Console → *YouTube Data API v3*'ü etkinleştir → *Credentials* → *API key*;
 günlük 10.000 birim ücretsiz kota, 50 videoluk sayfa = 1 birim).
@@ -54,7 +95,8 @@ demektir (bir süre bekleyin / başka ağ deneyin).
 .venv\Scripts\python -m pytest
 ```
 
-Testler internete çıkmaz (YouTube & Google API cevapları taklit edilir).
+Testler internete çıkmaz (YouTube, Google API ve Claude cevapları taklit edilir; gömme için
+deterministik bir test modeli kullanılır).
 
 ## 3. Sunucuyu çalıştırma
 
@@ -74,6 +116,21 @@ Tarayıcıda **http://127.0.0.1:8000/docs** → tüm uç noktaları buradan dene
 Altyazısı olmayan videolar için: `POST /api/v1/personas/{id}/sources/subtitle`
 (.srt/.vtt yükleme; YouTube linki eklenirse zaman damgası linkleri çalışır).
 
+Altyazısı alınan her video otomatik olarak parçalanır ve indekslenir (durum: `indexed`).
+Faz 2'de eklenmiş videolar için bir kez `POST /api/v1/personas/{id}/reindex` çalıştırın.
+Sohbet:
+
+6. `POST /api/v1/personas/{id}/conversations` → `{}`
+7. `POST /api/v1/conversations/{conv_id}/messages` → `{"content": "Yapay zeka hakkında ne düşünüyorsun?"}`
+   Cevap; her iddia için etiket (`direct` = kendi sözü, alıntı doğrulandı · `interpretation` =
+   içeriğinden çıkarım · `general` = genel bilgi, içeriğinden değil), kaynak kartları
+   (video, `youtube.com/watch?v=…&t=…` linki, alıntı) ve takip soruları içerir. Kanıt yoksa
+   persona "bu konuda konuşmamışım" der.
+8. `GET /api/v1/messages/{message_id}/evidence` → modelin gördüğü alıntılar, arama
+   sıralamaları, doğrulama işaretleri, token ve maliyet (kanıt denetçisi)
+
+Ücretsiz arama testi (LLM çağırmaz): `GET /api/v1/personas/{id}/search?q=...`
+
 Veriler `data/app.db` (SQLite) dosyasında tutulur; silmek her şeyi sıfırlar.
 
 ## Proje yapısı
@@ -82,16 +139,28 @@ Veriler `data/app.db` (SQLite) dosyasında tutulur; silmek her şeyi sıfırlar.
 backend/app/
   config.py            .env ayarları (gizli anahtarlar SecretStr)
   errors.py            dil-bağımsız hata kodları (arayüz TR/EN'e çevirir)
-  db/                  SQLAlchemy modelleri (persona, source, video, transcript, segment, job)
+  db/                  SQLAlchemy modelleri (persona … segment, chunk, conversation, message,
+                       citation, llm_call) + basit şema yükseltme
   ingestion/
     urls.py            YouTube URL ayrıştırma (15+ biçim)
     providers/         adaptörler: youtube-transcript-api, SRT/VTT, YouTube Data API, oEmbed
     pipeline.py        temizle → zaman normalize → tekrar ayıkla → dil kontrol → hash
     service.py         iş mantığı (kaynak ekleme, saklama, tekilleştirme)
     worker.py          arka plan iş kuyruğu (tek iş parçacığı, yeniden deneme, nezaket gecikmesi)
+  rag/
+    chunking.py        altyazıyı ~140 kelimelik, zaman damgalı parçalara böler
+    embeddings.py      fastembed (multilingual-e5-large) + test için hashing modeli
+    vector_index.py    persona başına kosinüs benzerliği araması (numpy)
+    keyword_index.py   SQLite FTS5, Türkçe ekler için 5 harflik önek araması
+    retrieval.py       hibrit arama (RRF), filtreler, video çeşitliliği, kanıt blokları
+    prompts.py         persona sistem istemi + JSON cevap şeması
+    validation.py      iddia/kaynak/alıntı doğrulaması (uydurma alıntıyı yakalar)
+    chat.py            soru → yeniden yazım → arama → cevap → doğrulama → kayıt
+  llm/                 Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
   api/                 REST uç noktaları + şemalar
-backend/tests/         124 test
-scripts/check_youtube.py   makinenizde canlı altyazı çekme testi
+backend/tests/         186 test
+scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
+scripts/prepare_models.py   gömme modelini indirir, Claude erişimini dener
 ```
 
 ## Yasal not

@@ -14,7 +14,9 @@ from app.config import Settings
 from app.container import build_container
 from app.errors import AppError
 from app.ingestion.providers.base import RawSegment, RawTranscript
+from app.llm.base import LLMRequest, LLMResult, LLMUsage, estimate_cost
 from app.main import create_app
+from app.rag.embeddings import HashingEmbedder
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -132,14 +134,51 @@ def fake_provider() -> FakeProvider:
     return FakeProvider()
 
 
+# ---- fake LLM ----------------------------------------------------------------------------
+class FakeLLM:
+    """Records requests; answers via `handler(req) -> dict` or raises a queued exception."""
+
+    provider = "fake"
+
+    def __init__(self):
+        self.requests: list[LLMRequest] = []
+        self.handler = self.default_handler
+        self.raise_next: Exception | None = None
+        self.configured = True
+
+    @staticmethod
+    def default_handler(req: LLMRequest) -> dict:
+        if req.purpose == "rewrite":
+            return {"query": "rewritten: " + req.messages[-1]["content"].split("Latest message:")[-1].strip()}
+        return {"answer_language": "en", "abstain": True, "claims": [], "followups": []}
+
+    def complete_json(self, req: LLMRequest) -> LLMResult:
+        self.requests.append(req)
+        if self.raise_next is not None:
+            exc, self.raise_next = self.raise_next, None
+            raise exc
+        usage = LLMUsage(input_tokens=1200, output_tokens=150, cache_read_tokens=800)
+        return LLMResult(data=self.handler(req), model=req.model, usage=usage, latency_ms=7,
+                         cost_usd=estimate_cost(req.model, usage), provider="fake")
+
+    def answer_requests(self) -> list[LLMRequest]:
+        return [r for r in self.requests if r.purpose == "answer"]
+
+
 @pytest.fixture
-def make_client(tmp_path, fake_provider, mock_http):
+def fake_llm() -> FakeLLM:
+    return FakeLLM()
+
+
+@pytest.fixture
+def make_client(tmp_path, fake_provider, mock_http, fake_llm):
     def _make(**settings_overrides):
         opts = {"data_dir": tmp_path, "start_worker": False, "fetch_delay_seconds": 0,
                 "youtube_api_key": None, **settings_overrides}
         settings = Settings(_env_file=None, **opts)
         container = build_container(settings, transcript_provider=fake_provider,
-                                    http_client=mock_http.client(), sleep=lambda s: None)
+                                    http_client=mock_http.client(), sleep=lambda s: None,
+                                    embedder=HashingEmbedder(), llm=fake_llm)
         app = create_app(settings, container)
         client = TestClient(app)
         client.container = container

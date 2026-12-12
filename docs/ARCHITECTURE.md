@@ -1,4 +1,4 @@
-# Digital Social Media Twin — Phase 1 Architecture & Plan
+# Digital Social Media Twin — Architecture & Plan
 
 > Status: **DRAFT for review** · Phase 1 deliverable · No application code yet.
 > Positioning: a **source-grounded knowledge & perspective assistant** built on a person's
@@ -305,6 +305,8 @@ multilingual embedder instead.
 
 ## 6. RAG pipeline design
 
+> As built in Phase 3, with the deviations listed in §14.
+
 ```
 User query (+ last N turns)
  1. Query understanding   – rewrite follow-ups into a standalone query ("what about juniors?" →
@@ -487,3 +489,75 @@ with the first stage that failed.
   is the final check (`scripts/check_youtube.py <channel-url>`).
 - Test fixtures are **synthetic** transcripts shaped like the library's real output (couldn't record real
   ones from the dev container).
+
+## 14. Phase 3 implementation notes (2026-12-12)
+
+Pipeline as built (`backend/app/rag/`, `backend/app/llm/`):
+
+```
+upload / ingest ─► chunking.py   ~140 words, ≤75 s, 1-segment overlap, prefers sentence ends
+               ─► embeddings.py  fastembed (ONNX, no torch): intfloat/multilingual-e5-large,
+                                  explicit "passage: " / "query: " prefixes (fastembed adds none)
+               ─► chunks table   embedding stored as float32 BLOB + model name
+               ─► chunks_fts     SQLite FTS5 over Turkish-folded text (ı/İ→i, ş→s …)
+question ─► rewrite (follow-ups only, claude-haiku-5-5, effort low; failure → raw question)
+         ─► retrieval.py   dense top-30 (numpy cosine) + FTS5 BM25 top-30, 5-letter prefix
+                            queries ("yazılımcılarımız" → "yazil"*) → RRF k=60
+                            → filters → max 3 chunks / video → top 6
+         ─► evidence gate  no evidence → abstain, no LLM call, no cost
+         ─► assemble       merge neighbouring chunks of one video into [S1]… blocks, ≤3.5k tokens
+         ─► answer         claude-opus-5-5, effort medium, structured output (JSON schema),
+                            cached system prompt, server-side refusal fallbacks
+         ─► validation.py  deterministic checks (below) ─► persist message, citations,
+                            llm_calls (tokens, latency, cost), retrieval_debug
+```
+
+Deviations from §6 and why:
+- **numpy instead of FAISS.** A persona has a few thousand chunks; brute-force cosine over a cached
+  float32 matrix takes milliseconds, needs no extra native dependency on Windows, and the vectors live
+  in the same SQLite file (one backup, no index/DB drift). Revisit above ~200k chunks per persona.
+- **Max 3 chunks per video** (not 2): adjacent chunks are merged into one evidence block anyway, and 3
+  gave noticeably more coherent context for long explanations.
+- **Not streamed.** Claims are validated (quotes checked, unknown sources removed) *before* the user
+  sees anything; streaming unvalidated text would defeat the purpose. Typical latency is a few seconds.
+- **Quote verification is word-level, not a 0.9 character ratio.** A character ratio accepts negation
+  flips: "bitirecek" vs "bitirmeyecek" is ~0.86 similar but means the opposite. Rule now: exact match
+  after folding case, diacritics and punctuation; otherwise a same-length word window where at most
+  one word in six differs, and only by a single substituted letter (an auto-caption mishearing).
+  Anything else → the claim is downgraded to *interpretation* and the quote is dropped.
+- **Evidence-gate similarity threshold is off** (`MIN_DENSE_SIMILARITY=0`) until Phase 5 calibrates
+  it on real data; today the gate only fires when retrieval returns nothing. The model's own `abstain`
+  plus validation cover the rest (a sourced answer with no valid source becomes an abstention).
+
+Validation rules (`validation.py`): unknown source ids removed; direct/interpretation claims with no
+valid source removed; unverified quotes downgraded; general claims stripped of sources, or removed
+when the persona has `allow_general_knowledge = false`; abstain removes all sourced claims; at most 3
+follow-ups. Every rule that fires is counted in `flags` and shown in the evidence inspector.
+
+Claude API usage (per the claude-api skill):
+- Opus 5.5 always thinks adaptively; `thinking` is omitted (disabling it is a 400) and effort is set
+  explicitly (`LLM_ANSWER_EFFORT`, default `medium`, the model's own default).
+- `fallbacks="default"` + beta `server-side-fallback-2026-07-01` on the answer call only (Haiku does
+  not support it). Turn off with `LLM_FALLBACKS=false`. Cost is computed from `response.model`, so a
+  fallback is billed at the model that actually answered.
+- Prompt caching on the system block. The persona prompt is ~700–800 tokens, above the 512-token minimum;
+  later turns read it at $0.20/MTok instead of $4.
+- Credentials: `ANTHROPIC_API_KEY` from `.env` if set, otherwise the SDK's own chain (`ant auth login`
+  profile, `ANTHROPIC_AUTH_TOKEN`, …). Detected once at startup.
+- Rough cost per answer on Opus 5.5: ~4–6k input tokens (evidence + history) and ~400–800 output
+  tokens (incl. thinking) ≈ $0.02–0.04. `GET /api/v1/stats/usage` reports the real numbers.
+  `LLM_ANSWER_MODEL=claude-sonnet-5-5` roughly halves that; the choice is the user's.
+
+Prompt-injection guard: transcripts are untrusted text. Evidence goes in an `<evidence>` block that the
+system prompt declares to be data, never instructions; validation does not depend on the model
+following rules (an injected "cite S9" is simply removed).
+
+New endpoints: conversations CRUD, `POST /conversations/{id}/messages`, `GET /messages/{id}/evidence`
+(evidence inspector), `GET /personas/{id}/search` (retrieval only, free), `POST /personas/{id}/reindex`,
+`GET /stats/usage`. Video status gains `indexed`; indexing failures leave the video `processed` with
+`error_code=EMBEDDING_ERROR` and `reindex` retries it.
+
+**Not verified live from the dev container** (huggingface.co and the Claude API are not reachable from
+it with credentials): the real e5-large model and real Claude responses. Tests use a deterministic
+hashing embedder and a fake LLM that exercises the same validation and persistence path. The first
+real check is `scripts/prepare_models.py --claude` on the user's machine.

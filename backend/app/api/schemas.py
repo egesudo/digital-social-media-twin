@@ -25,6 +25,7 @@ class PersonaCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
     languages: list[str] = Field(default_factory=lambda: ["tr", "en"])
+    allow_general_knowledge: bool = True
 
     _v = field_validator("languages")(_check_langs)
 
@@ -41,6 +42,7 @@ class PersonaUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     languages: list[str] | None = None
+    allow_general_knowledge: bool | None = None
 
     _v = field_validator("languages")(_check_langs)
 
@@ -49,6 +51,7 @@ class PersonaStats(BaseModel):
     videos_total: int = 0
     by_status: dict[str, int] = Field(default_factory=dict)
     segments_total: int = 0
+    chunks_total: int = 0
     sources_total: int = 0
 
 
@@ -59,6 +62,7 @@ class PersonaOut(BaseModel):
     description: str
     avatar_url: str | None = None
     languages: list[str]
+    allow_general_knowledge: bool = True
     created_at: datetime
     updated_at: datetime
     last_used_at: datetime | None
@@ -136,3 +140,85 @@ class HealthOut(BaseModel):
     youtube_api_key_configured: bool
     llm_key_configured: bool
     transcript_languages: list[str]
+    embedding_model: str
+    answer_model: str
+
+
+# ---- Phase 3: chat -----------------------------------------------------------------
+class ConversationCreate(BaseModel):
+    title: str = Field(default="", max_length=200)
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    persona_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+
+
+class ChatFilters(BaseModel):
+    video_ids: list[str] | None = None
+    languages: list[str] | None = None
+    published_after: datetime | None = None
+    published_before: datetime | None = None
+
+
+class AskRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    filters: ChatFilters | None = None
+
+
+class SourceRef(BaseModel):
+    sid: str
+    video_id: str
+    youtube_video_id: str | None
+    video_title: str
+    url: str | None
+    start: float
+    end: float
+    published_at: str | None = None
+    excerpt: str = ""
+
+
+class ClaimOut(BaseModel):
+    type: str
+    text: str
+    quote: str = ""
+    quote_verified: bool = False
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class MessageUsage(BaseModel):
+    llm_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cost_usd: float | None = None
+
+
+class MessageOut(BaseModel):
+    id: str
+    role: str
+    content: str
+    created_at: datetime
+    language: str | None = None
+    abstained: bool = False
+    claims: list[ClaimOut] = Field(default_factory=list)
+    sources: list[SourceRef] = Field(default_factory=list)
+    followups: list[str] = Field(default_factory=list)
+    flags: dict[str, int] = Field(default_factory=dict)
+    search_query: str | None = None
+    latency_ms: int | None = None
+    usage: MessageUsage | None = None
+
+
+class ConversationDetail(ConversationOut):
+    messages: list[MessageOut] = Field(default_factory=list)
+
+
+class AskResponse(BaseModel):
+    user_message: MessageOut
+    assistant_message: MessageOut

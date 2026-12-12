@@ -121,6 +121,10 @@ class IngestionWorker:
                 try:
                     raw = self._fetch_with_retry(video.youtube_video_id, languages)
                     self._service.store_transcript(db, video, raw, PermissionStatus.UNVERIFIED)
+                    db.flush()
+                    # An embedding failure keeps the transcript (status "processed" + error
+                    # code); the video can be re-indexed later without re-fetching.
+                    self._service.index_if_enabled(db, video)
                     job.succeeded += 1
                 except AppError as exc:
                     db.rollback()

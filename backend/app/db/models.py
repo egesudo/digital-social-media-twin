@@ -1,6 +1,8 @@
-"""ORM models for Phase 2 (ingestion).
+"""ORM models.
 
-Phase 3 adds: chunks (+ FTS5), conversations, messages, citations, llm_calls.
+Phase 2: personas, sources, videos, transcripts, segments, ingestion jobs.
+Phase 3: chunks (+ FTS5 keyword index, see rag/keyword_index.py), conversations,
+messages, citations, llm_calls.
 Every content row carries `persona_id` (directly or via its video) so the knowledge
 bases of different personas never mix.
 """
@@ -17,6 +19,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -44,7 +47,8 @@ class VideoStatus(StrEnum):
     DISCOVERED = "discovered"   # known, not yet requested
     QUEUED = "queued"
     FETCHING = "fetching"
-    PROCESSED = "processed"     # transcript stored & cleaned (Phase 3 adds INDEXED)
+    PROCESSED = "processed"     # transcript stored & cleaned, not yet searchable
+    INDEXED = "indexed"         # chunked + embedded + keyword-indexed → usable in chat
     FAILED = "failed"
 
 
@@ -71,6 +75,7 @@ class Persona(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     avatar_path: Mapped[str | None] = mapped_column(String(255))
     languages: Mapped[str] = mapped_column(String(64), default="tr,en")  # priority order
+    allow_general_knowledge: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow,
                                                  onupdate=utcnow)
@@ -195,3 +200,108 @@ class IngestionJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---- Phase 3: retrieval & chat --------------------------------------------------------
+class Chunk(Base):
+    """Retrieval unit: consecutive segments of one transcript (≈45–90 s of speech)."""
+
+    __tablename__ = "chunks"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    persona_id: Mapped[str] = mapped_column(ForeignKey("personas.id", ondelete="CASCADE"),
+                                            index=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), index=True)
+    transcript_id: Mapped[str] = mapped_column(ForeignKey("transcripts.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)
+    seg_start_idx: Mapped[int] = mapped_column(Integer)
+    seg_end_idx: Mapped[int] = mapped_column(Integer)  # inclusive
+    start_s: Mapped[float] = mapped_column(Float)
+    end_s: Mapped[float] = mapped_column(Float)
+    text: Mapped[str] = mapped_column(Text)
+    token_estimate: Mapped[int] = mapped_column(Integer)
+    language_code: Mapped[str] = mapped_column(String(16))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary)  # float32, L2-normalised
+    embedding_model: Mapped[str | None] = mapped_column(String(120))
+
+    video: Mapped[Video] = relationship()
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    persona_id: Mapped[str] = mapped_column(ForeignKey("personas.id", ondelete="CASCADE"),
+                                            index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow,
+                                                 onupdate=utcnow)
+
+    messages: Mapped[list[Message]] = relationship(back_populates="conversation",
+                                                   cascade="all, delete-orphan",
+                                                   order_by="Message.created_at")
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    content: Mapped[str] = mapped_column(Text)     # display text (assistant: built from claims)
+    answer_json: Mapped[str | None] = mapped_column(Text)      # validated structured answer
+    abstained: Mapped[bool] = mapped_column(Boolean, default=False)
+    language: Mapped[str | None] = mapped_column(String(8))
+    search_query: Mapped[str | None] = mapped_column(Text)     # after follow-up rewriting
+    retrieval_debug: Mapped[str | None] = mapped_column(Text)  # evidence inspector data
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+    citations: Mapped[list[Citation]] = relationship(back_populates="message",
+                                                     cascade="all, delete-orphan")
+
+
+class Citation(Base):
+    __tablename__ = "citations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_id: Mapped[str] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"),
+                                            index=True)
+    claim_index: Mapped[int] = mapped_column(Integer)
+    source_id: Mapped[str] = mapped_column(String(8))  # "S1".. as shown to the model
+    # SET NULL: re-indexing replaces chunks; the citation keeps its copied evidence.
+    chunk_id: Mapped[str | None] = mapped_column(ForeignKey("chunks.id", ondelete="SET NULL"))
+    video_id: Mapped[str | None] = mapped_column(ForeignKey("videos.id", ondelete="SET NULL"))
+    label: Mapped[str] = mapped_column(String(16))
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    excerpt_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    start_s: Mapped[float] = mapped_column(Float)
+    end_s: Mapped[float] = mapped_column(Float)
+
+    message: Mapped[Message] = relationship(back_populates="citations")
+
+
+class LLMCall(Base):
+    """One row per model request: the raw material for latency / token / cost monitoring."""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_id: Mapped[str | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"),
+                                                   index=True)
+    persona_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    purpose: Mapped[str] = mapped_column(String(32))  # answer | rewrite
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(64))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(32), default="ok")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

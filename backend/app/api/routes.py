@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from .. import __version__
 from ..container import Container
-from ..db.models import IngestionJob, Persona, Segment, Source, Transcript, Video
+from ..db.models import Chunk, IngestionJob, Persona, Segment, Source, Transcript, Video
 from ..errors import AppError, ErrorCode, NotFoundError
+from ..rag import keyword_index
 from . import schemas as s
 from .deps import get_container, get_db
 
@@ -32,13 +33,15 @@ def _stats(db: Session, persona_id: str) -> s.PersonaStats:
         select(func.count(Segment.id)).join(Transcript).join(Video)
         .where(Video.persona_id == persona_id)) or 0
     sources = db.scalar(select(func.count(Source.id)).where(Source.persona_id == persona_id)) or 0
+    chunks = db.scalar(select(func.count(Chunk.id)).where(Chunk.persona_id == persona_id)) or 0
     return s.PersonaStats(videos_total=sum(by_status.values()), by_status=by_status,
-                          segments_total=segments, sources_total=sources)
+                          segments_total=segments, chunks_total=chunks, sources_total=sources)
 
 
 def _persona_out(db: Session, p: Persona) -> s.PersonaOut:
     return s.PersonaOut(id=p.id, name=p.name, description=p.description,
-                        avatar_url=None, languages=p.language_list, created_at=p.created_at,
+                        avatar_url=None, languages=p.language_list,
+                        allow_general_knowledge=p.allow_general_knowledge, created_at=p.created_at,
                         updated_at=p.updated_at, last_used_at=p.last_used_at,
                         stats=_stats(db, p.id))
 
@@ -48,14 +51,16 @@ def _persona_out(db: Session, p: Persona) -> s.PersonaOut:
 def health(c: C):
     return s.HealthOut(status="ok", version=__version__, worker_alive=c.worker.alive,
                        youtube_api_key_configured=c.ingestion.data_api.available,
-                       llm_key_configured=c.settings.anthropic_api_key is not None,
-                       transcript_languages=c.settings.language_list)
+                       llm_key_configured=c.llm.configured,
+                       transcript_languages=c.settings.language_list,
+                       embedding_model=c.embedder.name, answer_model=c.settings.llm_answer_model)
 
 
 # ---- personas ----------------------------------------------------------------------
 @router.post("/personas", response_model=s.PersonaOut, status_code=201, tags=["personas"])
 def create_persona(body: s.PersonaCreate, db: DB):
-    p = Persona(name=body.name, description=body.description, languages=",".join(body.languages))
+    p = Persona(name=body.name, description=body.description, languages=",".join(body.languages),
+                allow_general_knowledge=body.allow_general_knowledge)
     db.add(p)
     db.commit()
     return _persona_out(db, p)
@@ -82,6 +87,8 @@ def update_persona(persona_id: str, body: s.PersonaUpdate, db: DB, c: C):
         p.description = body.description
     if body.languages is not None:
         p.languages = ",".join(body.languages)
+    if body.allow_general_knowledge is not None:
+        p.allow_general_knowledge = body.allow_general_knowledge
     db.commit()
     return _persona_out(db, p)
 
@@ -89,7 +96,10 @@ def update_persona(persona_id: str, body: s.PersonaUpdate, db: DB, c: C):
 @router.delete("/personas/{persona_id}", status_code=204, tags=["personas"])
 def delete_persona(persona_id: str, db: DB, c: C):
     db.delete(c.ingestion.get_persona(db, persona_id))
+    db.flush()
+    keyword_index.remove_orphans(db)
     db.commit()
+    c.vectors.invalidate(persona_id)
     return Response(status_code=204)
 
 
@@ -167,14 +177,19 @@ def get_transcript(video_id: str, db: DB, c: C):
 
 @router.post("/videos/{video_id}/reprocess", response_model=s.VideoOut, tags=["videos"])
 def reprocess_video(video_id: str, db: DB, c: C):
-    """Re-run cleaning/dedup on the stored raw transcript (no YouTube request)."""
+    """Re-run cleaning/dedup on the stored raw transcript (no YouTube request), then re-index."""
     return c.ingestion.reprocess_video(db, c.ingestion.get_video(db, video_id))
 
 
 @router.delete("/videos/{video_id}", status_code=204, tags=["videos"])
 def delete_video(video_id: str, db: DB, c: C):
-    db.delete(c.ingestion.get_video(db, video_id))
+    video = c.ingestion.get_video(db, video_id)
+    persona_id = video.persona_id
+    db.delete(video)
+    db.flush()
+    keyword_index.remove_orphans(db)
     db.commit()
+    c.vectors.invalidate(persona_id)
     return Response(status_code=204)
 
 

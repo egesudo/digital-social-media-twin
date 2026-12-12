@@ -8,3 +8,7 @@ python-multipart==0.0.34
 httpx==0.29.0
 requests==2.34.2
 youtube-transcript-api==1.2.6
+# Phase 3: RAG + chat
+anthropic==2.20.0
+fastembed==0.9.1
+numpy==2.5.5

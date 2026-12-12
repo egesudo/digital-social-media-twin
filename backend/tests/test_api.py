@@ -75,10 +75,10 @@ def test_video_url_to_unified_transcript(client, fake_provider):
     assert t["processing_status"] == "completed" and t["is_generated"] is True
     assert t["segments"][0] == {"text": "merhaba arkadaşlar bugün yapay zeka ve yazılım",
                                 "start": 3.2, "end": 7.4}
-    assert client.get(f"/api/v1/videos/{video['id']}").json()["status"] == "processed"
+    assert client.get(f"/api/v1/videos/{video['id']}").json()["status"] == "indexed"
 
     stats = client.get(f"/api/v1/personas/{p['id']}").json()["stats"]
-    assert stats["by_status"] == {"processed": 1} and stats["segments_total"] == len(t["segments"])
+    assert stats["by_status"] == {"indexed": 1} and stats["segments_total"] == len(t["segments"])
 
 
 def test_duplicate_video_is_detected(client):
@@ -98,7 +98,7 @@ def test_same_video_in_two_personas_is_independent(client, fake_provider):
     fake_provider.set(V1, raw_from_fixture("transcript_tr.json", V1))
     job = client.post(f"/api/v1/personas/{a['id']}/videos/ingest", json={}).json()
     _run_job(client, job["id"])
-    assert client.get(f"/api/v1/videos/{va['id']}").json()["status"] == "processed"
+    assert client.get(f"/api/v1/videos/{va['id']}").json()["status"] == "indexed"
     assert client.get(f"/api/v1/videos/{vb['id']}").json()["status"] == "discovered"
 
 
@@ -175,7 +175,7 @@ def test_reprocess_and_delete(client, fake_provider):
     fake_provider.set(V1, raw_from_fixture("transcript_tr.json", V1))
     _run_job(client, client.post(f"/api/v1/personas/{p['id']}/videos/ingest", json={}).json()["id"])
     before = client.get(f"/api/v1/videos/{v['id']}/transcript").json()["segments"]
-    assert client.post(f"/api/v1/videos/{v['id']}/reprocess").json()["status"] == "processed"
+    assert client.post(f"/api/v1/videos/{v['id']}/reprocess").json()["status"] == "indexed"
     assert client.get(f"/api/v1/videos/{v['id']}/transcript").json()["segments"] == before
 
     assert client.delete(f"/api/v1/videos/{v['id']}").status_code == 204
@@ -232,7 +232,7 @@ def test_subtitle_upload_linked_to_youtube(client):
                           "youtube_url": f"https://youtu.be/{V1}"})
     assert r.status_code == 201, r.text
     v = r.json()
-    assert v["status"] == "processed" and v["youtube_video_id"] == V1
+    assert v["status"] == "indexed" and v["youtube_video_id"] == V1
     t = client.get(f"/api/v1/videos/{v['id']}/transcript").json()
     assert t["provider"] == "subtitle_file" and t["permission_status"] == "user_attested"
     assert [s["text"] for s in t["segments"]] == ["Merhaba dünya", "İkinci satır"]

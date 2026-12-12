@@ -1,5 +1,5 @@
-"""Wires settings, DB and providers together. Built once per app; tests build their own
-with fake providers (dependency injection without a framework)."""
+"""Wires settings, DB, providers and RAG components together. Built once per app; tests
+build their own with fakes (dependency injection without a framework)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import Settings
+from .db import migrate
 from .db.base import Base, make_engine, make_session_factory
 from .ingestion.providers.base import TranscriptProvider
 from .ingestion.providers.youtube_data_api import (
@@ -20,6 +21,14 @@ from .ingestion.providers.youtube_data_api import (
 from .ingestion.providers.youtube_transcript import YouTubeTranscriptApiProvider
 from .ingestion.service import IngestionService
 from .ingestion.worker import IngestionWorker
+from .llm.base import LLMClient
+from .llm.claude import ClaudeClient
+from .rag import keyword_index
+from .rag.chat import ChatService
+from .rag.embeddings import Embedder, build_embedder
+from .rag.indexing import IndexingService
+from .rag.retrieval import Retriever
+from .rag.vector_index import VectorIndex
 
 
 @dataclass
@@ -29,19 +38,44 @@ class Container:
     session_factory: sessionmaker[Session]
     ingestion: IngestionService
     worker: IngestionWorker
+    embedder: Embedder
+    vectors: VectorIndex
+    indexer: IndexingService
+    retriever: Retriever
+    llm: LLMClient
+    chat: ChatService
 
 
 def build_container(settings: Settings, *, transcript_provider: TranscriptProvider | None = None,
-                    http_client: httpx.Client | None = None, sleep=None) -> Container:
+                    http_client: httpx.Client | None = None, sleep=None,
+                    embedder: Embedder | None = None, llm: LLMClient | None = None) -> Container:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     engine = make_engine(settings.resolved_database_url)
     Base.metadata.create_all(engine)  # Alembic migrations replace this before PostgreSQL
+    migrate.upgrade(engine)
+    keyword_index.ensure_schema(engine)
     sf = make_session_factory(engine)
 
     key = settings.youtube_api_key.get_secret_value() if settings.youtube_api_key else None
     data_api = YouTubeDataApiClient(key, client=http_client)
     metadata = VideoMetadataResolver(data_api, OEmbedClient(client=http_client))
-    service = IngestionService(settings, transcript_provider or YouTubeTranscriptApiProvider(),
-                               data_api, metadata)
-    worker = IngestionWorker(sf, service, settings, **({"sleep": sleep} if sleep else {}))
-    return Container(settings, engine, sf, service, worker)
+    ingestion = IngestionService(settings, transcript_provider or YouTubeTranscriptApiProvider(),
+                                 data_api, metadata)
+
+    embedder = embedder or build_embedder(settings)
+    vectors = VectorIndex(embedder.name)
+    indexer = IndexingService(settings, embedder, vectors)
+    ingestion.indexer = indexer
+    retriever = Retriever(settings, embedder, vectors)
+
+    if llm is None:
+        api_key = (settings.anthropic_api_key.get_secret_value()
+                   if settings.anthropic_api_key else None)
+        llm = ClaudeClient(api_key, timeout=settings.llm_timeout_seconds,
+                           max_retries=settings.llm_max_retries,
+                           enable_fallbacks=settings.llm_fallbacks)
+    chat = ChatService(settings, retriever, llm)
+
+    worker = IngestionWorker(sf, ingestion, settings, **({"sleep": sleep} if sleep else {}))
+    return Container(settings, engine, sf, ingestion, worker, embedder, vectors, indexer,
+                     retriever, llm, chat)

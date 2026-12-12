@@ -38,7 +38,37 @@ class Settings(BaseSettings):
     max_upload_mb: int = 5
     start_worker: bool = True  # tests disable the background thread
 
+    # --- embeddings (Phase 3) ---
+    embedding_backend: str = "fastembed"  # fastembed | hashing (offline, lexical-only fallback)
+    embedding_model: str = "intfloat/multilingual-e5-large"
+    embedding_query_prefix: str = "query: "      # e5 models are trained with these prefixes
+    embedding_passage_prefix: str = "passage: "
+    embedding_threads: int | None = None
+
+    # --- LLM (Phase 3) ---
+    llm_answer_model: str = "claude-opus-5-5"
+    llm_answer_effort: str = "medium"  # low | medium | high | xhigh | max
+    llm_fast_model: str = "claude-haiku-5-5"  # follow-up question rewriting
+    llm_fallbacks: bool = True  # server-side refusal fallback (Opus/Sonnet/Fable only)
+    llm_timeout_seconds: float = 90.0
+    llm_max_retries: int = 2
+
+    # --- chunking & retrieval (Phase 3; tuned in Phase 5) ---
+    chunk_target_words: int = 140
+    chunk_max_seconds: float = 75.0
+    chunk_overlap_segments: int = 1
+    retrieval_candidates: int = 30   # per retriever (dense and keyword) before fusion
+    retrieval_top_k: int = 6         # evidence blocks given to the LLM
+    retrieval_max_per_video: int = 3
+    context_token_budget: int = 3500
+    history_turns: int = 4
+    min_dense_similarity: float = 0.0  # 0 = gate disabled; calibrate per model in Phase 5
+
     log_level: str = "INFO"
+
+    @property
+    def model_cache_dir(self) -> Path:
+        return self.data_dir / "models"
 
     @property
     def language_list(self) -> list[str]:

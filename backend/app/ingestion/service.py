@@ -1,6 +1,7 @@
 """Ingestion use-cases: adding sources, storing transcripts, building jobs.
 
-The API layer calls these; the background worker calls `store_transcript`.
+The API layer calls these; the background worker calls `store_transcript` and then
+`index_if_enabled` (Phase 3: chunk + embed so the transcript becomes searchable).
 All methods take an explicit SQLAlchemy Session (no hidden globals) so they are easy to
 test and safe to call from the worker thread.
 """
@@ -65,6 +66,13 @@ class IngestionService:
         self.data_api = data_api
         self.metadata = metadata
         self.subtitles = subtitle_provider or SubtitleFileProvider()
+        # Set by the container (Phase 3). Kept optional so ingestion works on its own.
+        self.indexer = None
+
+    def index_if_enabled(self, db: Session, video: Video) -> None:
+        """After a transcript is stored/changed: chunk + embed it so chat can use it."""
+        if self.indexer is not None:
+            self.indexer.try_index_video(db, video)
 
     # ---- lookups -----------------------------------------------------------------
     @staticmethod
@@ -167,6 +175,8 @@ class IngestionService:
         permission = (PermissionStatus.USER_ATTESTED if rights_confirmed
                       else PermissionStatus.UNVERIFIED)
         self.store_transcript(db, video, raw, permission)
+        db.flush()
+        self.index_if_enabled(db, video)
         db.commit()
         return video
 
@@ -229,6 +239,8 @@ class IngestionService:
             t.detected_language = processed.detected_language
             t.stats_json = json.dumps(processed.stats)
         self._mark_processed(video)
+        db.flush()
+        self.index_if_enabled(db, video)
         db.commit()
         return video
 
