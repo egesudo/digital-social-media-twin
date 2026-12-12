@@ -561,3 +561,65 @@ New endpoints: conversations CRUD, `POST /conversations/{id}/messages`, `GET /me
 it with credentials): the real e5-large model and real Claude responses. Tests use a deterministic
 hashing embedder and a fake LLM that exercises the same validation and persistence path. The first
 real check is `scripts/prepare_models.py --claude` on the user's machine.
+
+## 15. Phase 4 implementation notes: UI (2026-12-12)
+
+Brief from the user: very simple, user-friendly, organic premium palette, affordable fonts and
+weights, a progress bar, no statistics overload, sound component architecture, accessibility,
+performance.
+
+**Stack: build-free ES modules served by FastAPI.** Preact 11 + htm 3 are vendored in `frontend/vendor/`
+(MIT, ~17 KB; no CDN, no Node toolchain on Windows, no build step). One origin, so
+no CORS and no keys in the browser. Hash routing (`#/p/{id}/library`) needs no server rules.
+`main.py` pins MIME types (Windows' registry can map `.js` to `text/plain`, which breaks module
+scripts) and sends a strict CSP (`script-src 'self'`, no inline) to UI paths only; `/docs` keeps
+Swagger's CDN.
+
+**Design tokens.**
+
+| Token | Value | Role |
+|---|---|---|
+| Lichen | `#E9EDE4` | page background (green-grey, deliberately not the usual cream) |
+| Paper | `#F7F8F3` | raised panels, inputs |
+| Spruce | `#1D2A24` | text, user question bubble |
+| Moss | `#3B5A44` | primary actions, progress body, "my own words" marker |
+| Ochre | `#A9741F` / text `#7A5212` | interpretation marker, progress leading edge |
+| Brick | `#973B30` | errors only |
+
+Type: **Literata** (serif, variable 400–600) is the persona's voice: answers, quotes, persona names.
+**Figtree** (sans, variable 400–650) is the interface. Who is speaking is visible from the
+typeface. Both OFL, self-hosted, latin + latin-ext subsets only (Turkish ş ğ İ live in latin-ext):
+4 woff2 files, ~187 KB total, `font-display: swap`, only Figtree-latin preloaded. Scale 13/15/17/21/26/34 px.
+
+**The one emphatic element** is the claim margin: solid moss = direct (verified quote + ▶ timestamp),
+dashed ochre = interpretation, dotted grey = general knowledge. Each also has a text label, so
+meaning never depends on colour. Everything else stays quiet: no shadows, hairline rules, three radii
+(6 / 10 / 16 px) by size of element.
+
+**No statistics overload.** Tokens, cost, retrieval ranks and validation flags are not shown in the UI
+(they remain in `/messages/{id}/evidence` and `/stats/usage` for Phase 5). The library shows "N videos
+ready", a status pill per video, and a progress bar only while a job runs. Sources are collapsed
+under "2 sources".
+
+**Progress bar** (`components/ProgressBar.js`): determinate during ingestion (`done / total`, polled every
+1.5 s only while a job is active, `aria-valuetext` "8 of 20 videos done"); indeterminate while an answer
+is generated (no `aria-valuenow`, per ARIA). Reduced motion → static bar.
+
+**Component architecture.** `lib/` (api client with typed `ApiError`, i18n with plural keys, hash
+router, `useAsync`), `components/` (Answer, ProgressBar, StatusPill, Notice/ErrorNotice, EmptyState,
+Toast, TranscriptDialog, Icon), `pages/` (Dashboard, NewPersona, PersonaShell + Chat/Library/Profile).
+Every API error code maps to a translated title + "what to do" text.
+
+**Accessibility.** Skip link; focus moves to the page heading on navigation; landmarks and
+`aria-current` tabs; labelled fields with `aria-describedby` hints and `aria-invalid` errors that take
+focus; native `<dialog>` (focus trap, Esc); one polite live region for toasts, `role=alert` for errors;
+chat thread is `aria-live` with `aria-busy` while waiting; `lang` set per answer (an English answer
+inside the Turkish UI is pronounced correctly); 44 px targets; visible focus; reduced-motion and
+forced-colours rules. Verified with axe-core (WCAG 2.1 AA + best practice): 0 violations on all
+seven screens, desktop and 390 px mobile.
+
+**Tests** (`backend/tests/test_frontend.py`): MIME types, CSP scope, no inline script/style, every
+relative import resolves, TR/EN locale key + placeholder parity, every translation key used in code
+exists, every API error code has a message. Browser checks (Playwright screenshots, console errors,
+axe) were run against a demo server with a scripted fake LLM; that harness is not part of the repo.
+

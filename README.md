@@ -13,7 +13,7 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 | 1 | Mimari & plan | ✅ |
 | 2 | Altyazı alma hattı (URL → altyazı → temizleme → veritabanı) + REST API | ✅ |
 | 3 | RAG + persona sohbet (Claude API), kaynak/zaman damgası, doğrulama | ✅ |
-| 4 | Arayüz (TR/EN) | ⏳ |
+| 4 | Arayüz (TR/EN): personalar, persona oluşturma, sohbet, kütüphane, profil | ✅ |
 | 5 | Değerlendirme & optimizasyon | ⏳ |
 
 ## Kurulum (Windows / PowerShell)
@@ -104,8 +104,24 @@ deterministik bir test modeli kullanılır).
 .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload
 ```
 
-Tarayıcıda **http://127.0.0.1:8000/docs** → tüm uç noktaları buradan deneyebilirsiniz
-(arayüz Faz 4'te gelecek). Tipik akış:
+Tarayıcıda **http://127.0.0.1:8000** adresini açın. Arayüz Türkçe açılır; sağ üstten
+İngilizceye geçebilirsiniz.
+
+1. **Yeni persona**: isim, kısa açıklama ve (isteğe bağlı) bir kanal ya da video linki.
+2. **Kütüphane**: altyazılar arka planda alınır; ilerleme çubuğu kaç videonun hazır
+   olduğunu gösterir. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
+   altyazı dosyası yükle). Satırdaki belge simgesi altyazıyı zaman damgalarıyla açar.
+3. **Sohbet**: her cümlenin solunda türü yazar. Düz yeşil çizgi = *kendi sözü* (alıntısı
+   transkriptte doğrulandı), kesikli hardal = *videolarından yorum*, noktalı gri = *genel
+   bilgi*. Numaralar ve ▶ zaman etiketleri YouTube'da ilgili saniyeyi açar.
+4. **Profil**: isim, açıklama, diller, genel bilgi izni; personayı silme.
+
+Arayüz internete bağlanmaz (yazı tipleri ve kütüphaneler projede); yalnızca YouTube
+küçük resimleri `i.ytimg.com`'dan yüklenir.
+
+### API (geliştiriciler için)
+
+**http://127.0.0.1:8000/docs** → tüm uç noktaları buradan deneyebilirsiniz. Tipik akış:
 
 1. `POST /api/v1/personas` → `{"name": "Ali Veli", "description": "...", "languages": ["tr","en"]}`
 2. `POST /api/v1/personas/{id}/sources` → `{"url": "https://youtu.be/..."}` (veya kanal linki)
@@ -136,6 +152,15 @@ Veriler `data/app.db` (SQLite) dosyasında tutulur; silmek her şeyi sıfırlar.
 ## Proje yapısı
 
 ```
+frontend/              arayüz (derleme adımı yok, FastAPI doğrudan sunar)
+  index.html
+  src/app.js           kabuk, yönlendirme, dil
+  src/pages/           Personalar, YeniPersona, Sohbet, Kütüphane, Profil
+  src/components/      Cevap (iddia + kaynak), İlerleme çubuğu, Bildirim, Altyazı penceresi …
+  src/lib/             API istemcisi, i18n, hash yönlendirici
+  locales/tr.json, en.json   tüm metinler
+  assets/              styles.css, yazı tipleri (Literata, Figtree; OFL)
+  vendor/              Preact + htm (MIT, ~17 KB)
 backend/app/
   config.py            .env ayarları (gizli anahtarlar SecretStr)
   errors.py            dil-bağımsız hata kodları (arayüz TR/EN'e çevirir)
@@ -158,7 +183,7 @@ backend/app/
     chat.py            soru → yeniden yazım → arama → cevap → doğrulama → kayıt
   llm/                 Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
   api/                 REST uç noktaları + şemalar
-backend/tests/         186 test
+backend/tests/         215 test
 scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
 scripts/prepare_models.py   gömme modelini indirir, Claude erişimini dener
 ```

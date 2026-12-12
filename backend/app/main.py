@@ -7,6 +7,7 @@ Run (from the project root):
 from __future__ import annotations
 
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -23,6 +24,20 @@ from .errors import AppError, ErrorCode
 from .logging_setup import configure_logging
 
 log = logging.getLogger(__name__)
+
+# Windows takes MIME types from the registry, where .js is sometimes "text/plain";
+# browsers refuse to run ES modules served like that. Pin the types the UI needs.
+for _type, _ext in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("text/css", ".css"),
+                    ("application/json", ".json"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ext)
+
+# The UI loads nothing from other origins except YouTube thumbnails; transcript text is
+# rendered as text, and this CSP is a second line of defence. (Not applied to /docs,
+# which loads Swagger UI from a CDN.)
+UI_CSP = ("default-src 'self'; img-src 'self' https://i.ytimg.com data:; style-src 'self'; "
+          "script-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
+          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+_API_PREFIXES = ("/api/", "/docs", "/redoc", "/openapi.json")
 
 
 def _error(status: int, code: str, message: str, details: dict | None = None) -> JSONResponse:
@@ -62,6 +77,16 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     async def _unhandled(_req: Request, exc: Exception):  # pragma: no cover - safety net
         log.exception("unhandled error")
         return _error(500, ErrorCode.INTERNAL.value, "Internal server error")
+
+    @app.middleware("http")
+    async def _ui_headers(request: Request, call_next):
+        response = await call_next(request)
+        if not request.url.path.startswith(_API_PREFIXES):
+            response.headers["Content-Security-Policy"] = UI_CSP
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-cache"  # revalidate (ETag) so updates show up
+        return response
 
     app.include_router(router)
     app.include_router(chat_router)
