@@ -217,7 +217,7 @@ function Channels({ sources, onSynced }) {
     const parts = [t('src.videos', { n: src.video_count })];
     if (src.last_synced_at) parts.push(t('src.checked', { when: fmtDateTime(src.last_synced_at, lang) }));
     if (src.sync_enabled && src.next_sync_at) parts.push(t('src.next', { when: fmtDateTime(src.next_sync_at, lang) }));
-    return parts.join(' · ');
+    return parts.join(', ');
   };
 
   return html`

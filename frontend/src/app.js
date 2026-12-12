@@ -18,9 +18,9 @@ function TopBar() {
       <div class="topbar__inner">
         <a class="brand" href=${href('/')}>
           <svg class="brand__mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-            <rect width="32" height="32" rx="9" fill="currentColor" />
-            <path d="M16 25v-9" stroke="#f7f8f3" stroke-width="2" stroke-linecap="round" />
-            <path d="M16 17c-5 0-8-3-8-8 5 0 8 3 8 8zM16 14c0-4 3-7 8-7 0 4-3 7-8 7z" fill="#f7f8f3" />
+            <rect width="32" height="32" rx="7" fill="currentColor" />
+            <path d="M13 7.5v9l7.5-4.5z" fill="#f7f1e3" />
+            <rect x="8" y="21" width="16" height="3.5" rx="1.5" fill="#f7f1e3" />
           </svg>
           <span>Digital Twin</span>
         </a>

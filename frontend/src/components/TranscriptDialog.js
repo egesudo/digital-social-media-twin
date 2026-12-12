@@ -33,7 +33,10 @@ export function TranscriptDialog({ video, onClose }) {
           <div class="ai-summary">
             <p class="ai-summary__label">${t('topics.aiSummary')}</p>
             <p>${video.summary}</p>
-            ${video.topics.length > 0 && html`<p class="ai-summary__topics">${video.topics.join(' · ')}</p>`}
+            ${video.topics.length > 0 && html`
+              <ul class="tags" aria-label=${t('topics.ofVideo')}>
+                ${video.topics.map((x) => html`<li><span class="tag">${x}</span></li>`)}
+              </ul>`}
           </div>`}
         ${state.data && html`
           <ol class="transcript">

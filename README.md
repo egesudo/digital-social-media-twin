@@ -118,9 +118,9 @@ Tarayıcıda **http://127.0.0.1:8000** adresini açın. Arayüz Türkçe açıl�
    Hazır olan her videoya Claude Haiku 5.5 ile 1–5 **konu etiketi** ve tek cümlelik bir
    **yapay zekâ özeti** eklenir (video başına ≈ 0,001 $); etikete tıklamak listeyi süzer. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
    altyazı dosyası yükle). Satırdaki belge simgesi altyazıyı zaman damgalarıyla açar.
-3. **Sohbet**: her cümlenin solunda türü yazar. Düz yeşil çizgi = *kendi sözü* (alıntısı
-   transkriptte doğrulandı), kesikli hardal = *videolarından yorum*, noktalı gri = *genel
-   bilgi*. Numaralar ve ▶ zaman etiketleri YouTube'da ilgili saniyeyi açar.
+3. **Sohbet**: her cümlenin solunda türü yazar. Düz siyah çizgi = *kendi sözü*; doğrulanmış
+   alıntısı videodaki altyazı gibi siyah kutuda gösterilir. Kesikli siyah = *videolarından yorum*,
+   noktalı = *genel bilgi*. Numaralar ve ▶ zaman etiketleri YouTube'da ilgili saniyeyi açar.
    Soru kutusunun üstündeki **Cevabın kaynağı** seçimiyle cevabı tek bir konudaki
    videolarla sınırlayabilirsiniz (ör. yalnızca "Kariyer" videoları).
 4. **Profil**: isim, açıklama, diller, genel bilgi izni; personayı silme.

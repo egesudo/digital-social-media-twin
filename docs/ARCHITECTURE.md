@@ -575,7 +575,7 @@ no CORS and no keys in the browser. Hash routing (`#/p/{id}/library`) needs no s
 scripts) and sends a strict CSP (`script-src 'self'`, no inline) to UI paths only; `/docs` keeps
 Swagger's CDN.
 
-**Design tokens.**
+**Design tokens** (superseded by the theme in §17; kept for history).
 
 | Token | Value | Role |
 |---|---|---|
@@ -687,3 +687,37 @@ transient vs permanent errors / 3-attempt cap / no credentials / relabel on tran
 endpoint, topic-scoped chat incl. unknown topic, migration of an old database. Browser walk-through
 against a demo server (mocked channel, scripted LLM): axe 0 violations on new-persona, library,
 dialog, chat start/answer and mobile; no console errors.
+
+## 17. Theme: midnight, cobalt, sand (2026-12-12)
+
+Brief from the user: a creative, non-templated theme combining Midnight Black `#050505`,
+Electric Cobalt Blue `#173FAD` and beige/cream.
+
+**Idea.** The product is made of captions, so the visual language comes from a video player:
+the black frame, subtitle boxes, the scrub bar. Each colour has one job, which keeps the page calm
+and makes every use of it mean something:
+
+| Role | Token | Value | Used for |
+|---|---|---|---|
+| The recorded source | `--ink` | `#050505` | text; top bar (player frame); verbatim quotes as subtitle boxes; source numbers; "from the video" claim markers; toasts (shown like a subtitle at the bottom) |
+| You and your actions | `--cobalt` / `--cobalt-deep` / `--cobalt-mist` | `#173FAD` / `#0E2A78` / `#DDE3F3` | buttons, links, focus ring, selected tabs/tags/switch, your question, timestamp and citation links, progress fill |
+| The reading space | `--sand` / `--cream` / `--dune` | `#E6DCC8` / `#F7F1E3` / `#D6CAB0` | page, raised surfaces, tracks and quiet fills |
+| Supporting | `--umber`, `--edge`, `--line`, `--brick` | `#5B5140`, `#7E7158`, `#CBBEA2`, `#A23A22` | secondary text, control borders, dividers, errors only |
+
+The page is beige (sand) and cream only marks raised surfaces, so it does not read as the
+common cream-and-serif template; cobalt never decorates, it only marks what you can act on.
+
+**The one signature element:** a verified quote, the creator's exact words, is set like a subtitle:
+cream Figtree on a black box with a 4 px radius, its timestamp a cobalt chip. The persona's own
+sentences stay in Literata. Serif = the persona speaking; sans on black = what was actually said.
+Supporting moves: the progress bar is a scrub bar (cobalt "played" part, midnight playhead), and the
+logo is a cobalt frame with a play mark over a caption line. Claim markers: solid black = backed by a
+verbatim line, dashed black = inferred from the videos, dotted = general knowledge (each also labelled).
+AI-generated summaries sit in a dashed box, set apart from anything the creator said.
+
+**Contrast** (WCAG 2.1): ink on sand ≈ 16:1; umber on sand 5.7:1; cobalt on sand 6.6:1; cream on
+cobalt 7.9:1; cobalt-deep on cobalt-mist ≈ 10:1; brick on cream 5.9:1; control borders (edge) ≥ 3:1 on
+both sand and cream. Cobalt on black is only 2.3:1, so it is never used for text or state on black:
+the language switch's active state is cream, and focus rings inside the top bar and subtitle boxes
+turn cream. Disabled primary buttons turn dune/umber instead of a faded cobalt. Fonts are unchanged
+(the request was about colour). axe-core: 0 violations on every screen, desktop and mobile.
