@@ -2,7 +2,7 @@ import { html, useEffect, useId, useRef, useState } from '../lib/html.js';
 import { api } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.js';
 import { takeFlash } from '../lib/flash.js';
-import { fmtDate, fmtDuration } from '../lib/format.js';
+import { fmtDate, fmtDateTime, fmtDuration } from '../lib/format.js';
 import { useAsync } from '../lib/useAsync.js';
 import { Icon } from '../components/Icon.js';
 import { ErrorNotice, Notice } from '../components/Notice.js';
@@ -13,6 +13,8 @@ import { useToast } from '../components/Toast.js';
 
 const ACTIVE = ['queued', 'running'];
 const PAGE = 50;
+const ROW_TOPICS = 3;
+const fold = (s) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
 
 /** A video "has a problem" if it failed, or was fetched but could not be indexed. */
 const groupOf = (v) => (v.status === 'processed' && v.error_code ? 'problem' : STATUS_GROUP[v.status] || 'waiting');
@@ -177,7 +179,77 @@ function UploadSubtitle({ persona, prefill, onUploaded }) {
     </details>`;
 }
 
-function VideoRow({ video, onOpen, onRetry, onRemove, onUpload }) {
+/** Channels the background agent keeps up to date: one line each, no numbers beyond the
+ * video count. "Check now" asks YouTube straight away instead of waiting for the daily run. */
+function Channels({ sources, onSynced }) {
+  const { t, lang } = useI18n();
+  const toast = useToast();
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const channels = sources.filter((s) => s.type === 'youtube_channel');
+  if (!channels.length) return null;
+
+  async function checkNow(src) {
+    setBusy(src.id);
+    setError(null);
+    try {
+      const res = await api.syncSource(src.id);
+      toast(res.new_videos ? t('src.foundNew', { n: res.new_videos }) : t('src.noneNew'));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(null);
+      onSynced();
+    }
+  }
+
+  async function toggle(src, on) {
+    setError(null);
+    try { await api.updateSource(src.id, { sync_enabled: on }); } catch (err) { setError(err); }
+    onSynced();
+  }
+
+  const status = (src) => {
+    if (src.last_sync_status && src.last_sync_status !== 'ok') {
+      const key = `err.${src.last_sync_status}.title`;
+      return html`<span class="channel__problem">${t('src.failed', { reason: t(key) === key ? t('err.generic.title') : t(key) })}</span>`;
+    }
+    const parts = [t('src.videos', { n: src.video_count })];
+    if (src.last_synced_at) parts.push(t('src.checked', { when: fmtDateTime(src.last_synced_at, lang) }));
+    if (src.sync_enabled && src.next_sync_at) parts.push(t('src.next', { when: fmtDateTime(src.next_sync_at, lang) }));
+    return parts.join(' · ');
+  };
+
+  return html`
+    <section class="panel" aria-labelledby="lib-channels">
+      <h2 class="section__title" id="lib-channels">${t('src.title')}</h2>
+      <p class="muted">${t('src.lead')}</p>
+      <ul class="channels">
+        ${channels.map((src) => html`
+          <li class="channel" key=${src.id}>
+            <div class="channel__main">
+              <p class="channel__title">
+                ${src.url ? html`<a href=${src.url} target="_blank" rel="noopener noreferrer">${src.title || src.url}</a>` : src.title}
+              </p>
+              <p class="channel__meta">${status(src)}</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" role="switch" checked=${src.sync_enabled}
+                onChange=${(e) => toggle(src, e.currentTarget.checked)} />
+              <span class="switch__track" aria-hidden="true"></span>
+              <span class="switch__label">${t('src.auto')}</span>
+            </label>
+            <button type="button" class="btn btn--quiet btn--small" onClick=${() => checkNow(src)}
+              disabled=${busy === src.id} aria-busy=${busy === src.id ? 'true' : undefined}>
+              <${Icon} name="retry" />${busy === src.id ? t('src.checking') : t('src.checkNow')}
+            </button>
+          </li>`)}
+      </ul>
+      <${ErrorNotice} error=${error} />
+    </section>`;
+}
+
+function VideoRow({ video, onOpen, onRetry, onRemove, onUpload, onTopic }) {
   const { t, lang } = useI18n();
   const [thumbFailed, setThumbFailed] = useState(false);  // offline or blocked: show a placeholder
   const group = groupOf(video);
@@ -198,6 +270,13 @@ function VideoRow({ video, onOpen, onRetry, onRemove, onUpload }) {
             : video.title}
         </p>
         ${meta && html`<p class="vrow__meta">${meta}</p>`}
+        ${video.summary && html`<p class="vrow__summary">${video.summary}</p>`}
+        ${video.topics.length > 0 && html`
+          <ul class="tags" aria-label=${t('topics.ofVideo')}>
+            ${video.topics.slice(0, ROW_TOPICS).map((topic) => html`
+              <li><button type="button" class="tag" onClick=${() => onTopic(topic)}
+                aria-label=${t('topics.filterBy', { topic })}>${topic}</button></li>`)}
+          </ul>`}
         ${group === 'problem' && html`
           <p class="vrow__problem">${reason}</p>`}
       </div>
@@ -225,7 +304,9 @@ export function Library({ persona, reloadPersona }) {
   const { t } = useI18n();
   const toast = useToast();
   const videos = useAsync(() => api.videos(persona.id), [persona.id]);
+  const sources = useAsync(() => api.sources(persona.id), [persona.id]);
   const ingestion = useIngestion(persona.id, videos.reload, () => { videos.reload(); reloadPersona(); });
+  const [topic, setTopic] = useState(null);
   const [flash] = useState(takeFlash);
   const [filter, setFilter] = useState('all');
   const [limit, setLimit] = useState(PAGE);
@@ -235,11 +316,13 @@ export function Library({ persona, reloadPersona }) {
 
   const list = videos.data || [];
   const counts = list.reduce((acc, v) => { acc[groupOf(v)] = (acc[groupOf(v)] || 0) + 1; return acc; }, {});
-  const shown = list.filter((v) => filter === 'all' || groupOf(v) === filter);
+  const shown = list.filter((v) => (filter === 'all' || groupOf(v) === filter)
+    && (!topic || v.topics.some((x) => fold(x) === fold(topic))));
   const waiting = counts.waiting || 0;
   const job = ingestion.latest;
 
-  const refresh = () => { videos.reload(); ingestion.reload(); reloadPersona(); };
+  const refresh = () => { videos.reload(); sources.reload(); ingestion.reload(); reloadPersona(); };
+  const pickTopic = (x) => { setTopic(x); setLimit(PAGE); };
 
   async function run(fn) {
     setActionError(null);
@@ -269,6 +352,8 @@ export function Library({ persona, reloadPersona }) {
         <${AddLink} persona=${persona} onAdded=${refresh} />
         <${UploadSubtitle} persona=${persona} prefill=${uploadFor} onUploaded=${refresh} />
       </section>
+
+      <${Channels} sources=${sources.data || []} onSynced=${refresh} />
 
       ${ingestion.running && job && html`
         <section class="panel panel--progress" aria-label=${t('lib.progressAria')}>
@@ -306,6 +391,13 @@ export function Library({ persona, reloadPersona }) {
             </div>`}
         </div>
 
+        ${topic && html`
+          <p class="active-filter">
+            <span>${t('topics.showing', { topic })}</span>
+            <button type="button" class="btn btn--quiet btn--small" onClick=${() => pickTopic(null)}>
+              <${Icon} name="close" size=${16} />${t('topics.clear')}
+            </button>
+          </p>`}
         <${ErrorNotice} error=${videos.error} />
         ${videos.loading && !videos.data && html`<p class="muted">${t('common.loading')}</p>`}
         ${videos.data && list.length === 0 && html`<p class="muted empty-line">${t('lib.empty')}</p>`}
@@ -314,7 +406,7 @@ export function Library({ persona, reloadPersona }) {
           <ul class="vlist">
             ${shown.slice(0, limit).map((v) => html`
               <${VideoRow} key=${v.id} video=${v} onOpen=${setReading} onRetry=${retry} onRemove=${remove}
-                onUpload=${(url) => setUploadFor({ url })} />`)}
+                onUpload=${(url) => setUploadFor({ url })} onTopic=${pickTopic} />`)}
           </ul>`}
         ${shown.length > limit && html`
           <button type="button" class="btn btn--quiet more" onClick=${() => setLimit(limit + PAGE)}>

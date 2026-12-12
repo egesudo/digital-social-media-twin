@@ -1,6 +1,6 @@
 [project]
 name = "digital-social-media-twin"
-version = "0.4.0"
+version = "0.4.5"
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
@@ -24,3 +24,4 @@ known-first-party = ["app"]
 "backend/tests/*" = ["E501"]
 # prompt prose: wrapping would put line breaks into the prompt itself
 "backend/app/rag/prompts.py" = ["E501"]
+"backend/app/rag/classify.py" = ["E501"]  # prompt prose

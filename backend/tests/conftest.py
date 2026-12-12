@@ -150,6 +150,8 @@ class FakeLLM:
     def default_handler(req: LLMRequest) -> dict:
         if req.purpose == "rewrite":
             return {"query": "rewritten: " + req.messages[-1]["content"].split("Latest message:")[-1].strip()}
+        if req.purpose == "classify":
+            return {"summary": "The video is about a topic.", "topics": ["General"]}
         return {"answer_language": "en", "abstain": True, "claims": [], "followups": []}
 
     def complete_json(self, req: LLMRequest) -> LLMResult:

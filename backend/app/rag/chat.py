@@ -27,6 +27,7 @@ from ..errors import AppError, ErrorCode
 from ..ingestion.language import TR_STOPWORDS
 from ..llm.base import LLMClient, LLMRequest, LLMResult
 from ..llm.claude import NOT_CONFIGURED_MSG
+from ..llm.recording import record_call
 from .prompts import (
     ANSWER_SCHEMA,
     REWRITE_SCHEMA,
@@ -79,16 +80,7 @@ class ChatService:
 
     def _record_call(self, db: Session, persona_id: str, purpose: str, result: LLMResult | None,
                      model: str, status: str = "ok") -> LLMCall:
-        call = LLMCall(persona_id=persona_id, purpose=purpose,
-                       provider=getattr(self.llm, "provider", "unknown"),
-                       model=result.model if result else model, status=status)
-        if result:
-            u = result.usage
-            call.input_tokens, call.output_tokens = u.input_tokens, u.output_tokens
-            call.cache_read_tokens, call.cache_write_tokens = u.cache_read_tokens, u.cache_write_tokens
-            call.latency_ms, call.cost_usd = result.latency_ms, result.cost_usd
-        db.add(call)
-        return call
+        return record_call(db, self.llm, persona_id, purpose, result, model, status)
 
     def _rewrite(self, db: Session, persona: Persona, history: list[tuple[str, str]],
                  question: str, calls: list[LLMCall]) -> str:

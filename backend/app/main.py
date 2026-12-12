@@ -55,9 +55,14 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     async def lifespan(app: FastAPI):
         if settings.start_worker:
             container.worker.start()
-        log.info("Digital Twin API %s started (YouTube API key: %s)", __version__,
-                 "set" if container.ingestion.data_api.available else "not set")
+            container.scheduler.start()  # channel re-sync + topic labelling
+        log.info("Digital Twin API %s started (YouTube API key: %s, auto-sync: %s, "
+                 "topic labels: %s)", __version__,
+                 "set" if container.ingestion.data_api.available else "not set",
+                 f"every {settings.sync_interval_hours:g} h" if settings.sync_enabled else "off",
+                 "on" if container.classifier.enabled else "off")
         yield
+        container.scheduler.stop()
         container.worker.stop()
 
     app = FastAPI(title="Digital Social Media Twin API", version=__version__, lifespan=lifespan)

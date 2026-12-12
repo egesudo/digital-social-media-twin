@@ -19,12 +19,14 @@ from .ingestion.providers.youtube_data_api import (
     YouTubeDataApiClient,
 )
 from .ingestion.providers.youtube_transcript import YouTubeTranscriptApiProvider
+from .ingestion.scheduler import SyncScheduler
 from .ingestion.service import IngestionService
 from .ingestion.worker import IngestionWorker
 from .llm.base import LLMClient
 from .llm.claude import ClaudeClient
 from .rag import keyword_index
 from .rag.chat import ChatService
+from .rag.classify import Classifier
 from .rag.embeddings import Embedder, build_embedder
 from .rag.indexing import IndexingService
 from .rag.retrieval import Retriever
@@ -44,6 +46,8 @@ class Container:
     retriever: Retriever
     llm: LLMClient
     chat: ChatService
+    classifier: Classifier
+    scheduler: SyncScheduler
 
 
 def build_container(settings: Settings, *, transcript_provider: TranscriptProvider | None = None,
@@ -77,5 +81,7 @@ def build_container(settings: Settings, *, transcript_provider: TranscriptProvid
     chat = ChatService(settings, retriever, llm)
 
     worker = IngestionWorker(sf, ingestion, settings, **({"sleep": sleep} if sleep else {}))
+    classifier = Classifier(settings, llm)
+    scheduler = SyncScheduler(sf, ingestion, worker, classifier, settings)
     return Container(settings, engine, sf, ingestion, worker, embedder, vectors, indexer,
-                     retriever, llm, chat)
+                     retriever, llm, chat, classifier, scheduler)

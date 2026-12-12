@@ -29,6 +29,12 @@ export function TranscriptDialog({ video, onClose }) {
       <div class="dialog__body">
         ${!state.data && !state.error && html`<p class="muted">${t('common.loading')}</p>`}
         <${ErrorNotice} error=${state.error} />
+        ${video.summary && html`
+          <div class="ai-summary">
+            <p class="ai-summary__label">${t('topics.aiSummary')}</p>
+            <p>${video.summary}</p>
+            ${video.topics.length > 0 && html`<p class="ai-summary__topics">${video.topics.join(' · ')}</p>`}
+          </div>`}
         ${state.data && html`
           <ol class="transcript">
             ${state.data.segments.map((s) => html`

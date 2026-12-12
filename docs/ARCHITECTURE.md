@@ -623,3 +623,67 @@ relative import resolves, TR/EN locale key + placeholder parity, every translati
 exists, every API error code has a message. Browser checks (Playwright screenshots, console errors,
 axe) were run against a demo server with a scripted fake LLM; that harness is not part of the repo.
 
+
+## 16. Phase 4.5 implementation notes: background agent (2026-12-12)
+
+Request from the user: paste a channel link; an agent collects and classifies all of the channel's
+transcripts in the background, keeps doing so at regular intervals, and the chat answers from
+everything the persona has said instead of one video at a time.
+
+Decisions (asked and answered): topic labels from **Claude Haiku 5.5**; **daily** re-sync;
+backfill **all videos, newest first** (cap 500 per channel).
+
+**What "agent" means here.** A deterministic scheduler (`ingestion/scheduler.py`, one daemon thread,
+tick every 60 s), not an LLM loop deciding what to do. What is fetched and when is predictable,
+YouTube quota use is bounded, and Claude is called only for the narrow labelling task. Each tick:
+
+1. **Re-sync due channel sources** (`IngestionService.sync_source`): list the uploads playlist
+   (newest first, ≤500 ids, 1 unit per 50), fetch metadata only for ids not yet in the persona
+   (1 unit per 50 new), insert them, then queue one ingestion job for every video of that source still
+   waiting (`discovered`, or `failed` with a transient code: BLOCKED / NETWORK). Due = `next_sync_at`
+   passed (set to now + `SYNC_INTERVAL_HOURS` after every attempt, success or not, so errors back off);
+   sources from before 4.5 are judged by `last_synced_at`. Outcome stored on the source
+   (`last_sync_status`, `last_sync_error`, `last_sync_new`). A lock stops "Check now" and the
+   scheduler from syncing the same channel at once.
+2. **Label up to 10 indexed, unlabelled videos** (`rag/classify.py`), newest first, when Claude
+   credentials exist. Input: title, first 600 chars of the description, transcript sample (whole text
+   ≤24k chars, else 6 evenly spaced windows), labels already used by this persona. Output via structured
+   outputs: `{summary, topics[]}`; labels normalised in code (trim, ≤40 chars, de-duplicated
+   case/diacritics-insensitively, ≤5, existing spelling reused). Effort `low`. Transcript marked as
+   data, not instructions. Errors: transient ones (not configured, auth, rate limit, unavailable) stop
+   the round without counting against the video; others count, and a video is skipped after 3 attempts.
+   A changed transcript resets the labels. Every call is an `llm_calls` row (purpose `classify`).
+
+Cost: ≈6k input + ~150 output tokens per video → ≈$0.0007 at Haiku 5.5 list prices, i.e. ≈$0.35
+for a 500-video channel once, then only new uploads.
+
+**Topics are navigation, not evidence.** Labels and summaries are AI-generated and labelled as such
+in the UI ("AI summary (not the creator's words)"). Answers still cite transcript chunks only.
+Uses: Library tag filter, `GET /personas/{id}/topics`, chat scope (`filters.topics` → the persona's
+videos carrying any of those labels → `SearchFilters.video_ids`; no match → no evidence → abstain without
+calling the answer model). A retrieval bonus for topic matches was considered and left out: it would
+bias ranking before Phase 5 can measure whether it helps.
+
+**Schema** (additive, `db/migrate.py`): `sources.sync_enabled, next_sync_at, last_sync_status,
+last_sync_error, last_sync_new`; `videos.summary, topics_json, classified_at, classify_model,
+classify_attempts`. API datetimes are now serialised with an explicit UTC offset (SQLite returns naive
+values; browsers would otherwise read them as local time).
+
+**UI.** New persona is channel-first (link field first; name optional → the channel's title; a failed
+link deletes the just-created persona so no empty persona is left behind). Library gains a quiet
+"Channels" panel: video count, last/next check, a "Check daily" switch (`role=switch`) and "Check now".
+Video rows show the AI summary (2 lines) and up to 3 topic tags. Chat shows up to 8 topic chips on an
+empty conversation and an "Answer from" select inside the sticky composer.
+
+**Limits.** Sync runs only while the server runs (no Windows service). `youtube-transcript-api` still
+uses undocumented endpoints: daily automatic fetching raises the chance of being rate-limited, which
+is why fetching stays sequential and throttled and a BLOCKED error stops the batch (retried at the
+next sync). Personal/research use only (§9).
+
+**Tests** (`backend/tests/test_agent.py`, 19): sync only fetches metadata for new ids and queues waiting
+videos, errors recorded with back-off, due rules incl. legacy sources, scheduler tick (sync + submit,
+switch respected, failures survive), settings switches, classifier normalisation / label reuse /
+transient vs permanent errors / 3-attempt cap / no credentials / relabel on transcript change, topics
+endpoint, topic-scoped chat incl. unknown topic, migration of an old database. Browser walk-through
+against a demo server (mocked channel, scripted LLM): axe 0 violations on new-persona, library,
+dialog, chat start/answer and mobile; no console errors.

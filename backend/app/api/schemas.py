@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+# SQLite hands back naive datetimes (stored as UTC). Mark them as UTC so browsers do not
+# read them as local time.
+UtcDateTime = Annotated[datetime, AfterValidator(
+    lambda d: d.replace(tzinfo=UTC) if d.tzinfo is None else d)]
 
 LANG_RE = re.compile(r"^[a-z]{2}(-[A-Z]{2})?$")
 
@@ -63,9 +69,9 @@ class PersonaOut(BaseModel):
     avatar_url: str | None = None
     languages: list[str]
     allow_general_knowledge: bool = True
-    created_at: datetime
-    updated_at: datetime
-    last_used_at: datetime | None
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+    last_used_at: UtcDateTime | None
     stats: PersonaStats = Field(default_factory=PersonaStats)
 
 
@@ -82,8 +88,19 @@ class SourceOut(BaseModel):
     url: str | None
     external_id: str
     title: str
-    created_at: datetime
-    last_synced_at: datetime | None
+    created_at: UtcDateTime
+    last_synced_at: UtcDateTime | None
+    # Phase 4.5: background re-sync (channel sources)
+    sync_enabled: bool = True
+    next_sync_at: UtcDateTime | None = None
+    last_sync_status: str | None = None
+    last_sync_error: str | None = None
+    last_sync_new: int = 0
+    video_count: int = 0
+
+
+class SourceUpdate(BaseModel):
+    sync_enabled: bool | None = None
 
 
 class VideoOut(BaseModel):
@@ -95,13 +112,20 @@ class VideoOut(BaseModel):
     url: str | None
     title: str
     channel_title: str
-    published_at: datetime | None
+    published_at: UtcDateTime | None
     duration_s: int | None
     thumbnail_url: str | None
     status: str
     error_code: str | None
     error_detail: str | None
-    updated_at: datetime
+    updated_at: UtcDateTime
+    summary: str | None = None        # AI-generated (Phase 4.5)
+    topics: list[str] = Field(default_factory=list)
+
+
+class TopicOut(BaseModel):
+    label: str
+    videos: int
 
 
 class AddSourceOut(BaseModel):
@@ -128,9 +152,15 @@ class JobOut(BaseModel):
     succeeded: int
     failed: int
     error: str | None
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
+    created_at: UtcDateTime
+    started_at: UtcDateTime | None
+    finished_at: UtcDateTime | None
+
+
+class SyncOut(BaseModel):
+    source: SourceOut
+    new_videos: int
+    job: JobOut | None = None
 
 
 class HealthOut(BaseModel):
@@ -142,6 +172,10 @@ class HealthOut(BaseModel):
     transcript_languages: list[str]
     embedding_model: str
     answer_model: str
+    scheduler_alive: bool = False
+    auto_sync: bool = False
+    sync_interval_hours: float = 24.0
+    topic_labels: bool = False
 
 
 # ---- Phase 3: chat -----------------------------------------------------------------
@@ -154,16 +188,18 @@ class ConversationOut(BaseModel):
     id: str
     persona_id: str
     title: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
     message_count: int = 0
 
 
 class ChatFilters(BaseModel):
     video_ids: list[str] | None = None
+    topics: list[str] | None = Field(default=None, max_length=10,
+                                     description="Only videos labelled with any of these topics")
     languages: list[str] | None = None
-    published_after: datetime | None = None
-    published_before: datetime | None = None
+    published_after: UtcDateTime | None = None
+    published_before: UtcDateTime | None = None
 
 
 class AskRequest(BaseModel):
@@ -203,7 +239,7 @@ class MessageOut(BaseModel):
     id: str
     role: str
     content: str
-    created_at: datetime
+    created_at: UtcDateTime
     language: str | None = None
     abstained: bool = False
     claims: list[ClaimOut] = Field(default_factory=list)

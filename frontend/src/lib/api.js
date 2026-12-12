@@ -44,6 +44,10 @@ export const api = {
   deletePersona: (id) => request('DELETE', `/personas/${enc(id)}`),
 
   addSource: (id, url) => request('POST', `/personas/${enc(id)}/sources`, { url }),
+  sources: (id) => request('GET', `/personas/${enc(id)}/sources`),
+  updateSource: (sid, body) => request('PATCH', `/sources/${enc(sid)}`, body),
+  syncSource: (sid) => request('POST', `/sources/${enc(sid)}/sync`),
+  topics: (id) => request('GET', `/personas/${enc(id)}/topics`),
   uploadSubtitle: (id, form) => request('POST', `/personas/${enc(id)}/sources/subtitle`, undefined, { form }),
   videos: (id) => request('GET', `/personas/${enc(id)}/videos`),
   ingest: (id, body = {}) => request('POST', `/personas/${enc(id)}/videos/ingest`, body),
@@ -56,5 +60,6 @@ export const api = {
   createConversation: (id) => request('POST', `/personas/${enc(id)}/conversations`, {}),
   conversation: (cid) => request('GET', `/conversations/${enc(cid)}`),
   deleteConversation: (cid) => request('DELETE', `/conversations/${enc(cid)}`),
-  ask: (cid, content) => request('POST', `/conversations/${enc(cid)}/messages`, { content }),
+  ask: (cid, content, filters) => request('POST', `/conversations/${enc(cid)}/messages`,
+    filters ? { content, filters } : { content }),
 };

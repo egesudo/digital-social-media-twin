@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session
 from ..container import Container
 from ..db.models import Conversation, LLMCall, Message
 from ..errors import NotFoundError
+from ..rag.classify import videos_with_topics
 from ..rag.vector_index import SearchFilters
 from . import schemas as s
 from .deps import get_container, get_db
 
 router = APIRouter(prefix="/api/v1")
+NO_MATCH = "-"  # a video id that cannot exist
 DB = Annotated[Session, Depends(get_db)]
 C = Annotated[Container, Depends(get_container)]
 
@@ -121,8 +123,14 @@ def ask(conversation_id: str, body: s.AskRequest, db: DB, c: C):
     filters = None
     if body.filters:
         f = body.filters
+        video_ids = set(f.video_ids) if f.video_ids else None
+        if f.topics:
+            tagged = videos_with_topics(db, conv.persona_id, f.topics)
+            video_ids = tagged if video_ids is None else video_ids & tagged
+            if not video_ids:
+                video_ids = {NO_MATCH}  # nothing carries the topic → no evidence → abstain
         filters = SearchFilters(
-            video_ids=frozenset(f.video_ids) if f.video_ids else None,
+            video_ids=frozenset(video_ids) if video_ids else None,
             languages=frozenset(f.languages) if f.languages else None,
             published_after=f.published_after, published_before=f.published_before)
     turn = c.chat.ask(db, conv, body.content, filters)

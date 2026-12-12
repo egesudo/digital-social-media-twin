@@ -14,6 +14,7 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 | 2 | Altyazı alma hattı (URL → altyazı → temizleme → veritabanı) + REST API | ✅ |
 | 3 | RAG + persona sohbet (Claude API), kaynak/zaman damgası, doğrulama | ✅ |
 | 4 | Arayüz (TR/EN): personalar, persona oluşturma, sohbet, kütüphane, profil | ✅ |
+| 4.5 | Arka plan ajanı: kanal linkiyle başla, günlük yeni video kontrolü, konu etiketleri + konuya göre sohbet | ✅ |
 | 5 | Değerlendirme & optimizasyon | ⏳ |
 
 ## Kurulum (Windows / PowerShell)
@@ -73,7 +74,9 @@ model değiştirince `POST /api/v1/personas/{id}/reindex` çalıştırın.
 `.env` dosyasını Not Defteri ile açıp `YOUTUBE_API_KEY` girin. Anahtar
 olmadan tekil video linkleri çalışır; **kanal** linkleri için anahtar gerekir
 (Google Cloud Console → *YouTube Data API v3*'ü etkinleştir → *Credentials* → *API key*;
-günlük 10.000 birim ücretsiz kota, 50 videoluk sayfa = 1 birim).
+günlük 10.000 birim ücretsiz kota, 50 videoluk sayfa = 1 birim). Günlük otomatik kontrol,
+500 videoluk bir kanal için günde yaklaşık 11 birim harcar (yalnızca *yeni* videoların
+bilgisi ayrıca istenir).
 
 > `venv` aktive etmeye gerek yok: komutlar doğrudan `.venv\Scripts\python` ile çalışır.
 > (Aktive etmek isterseniz ve PowerShell izin vermezse:
@@ -107,14 +110,26 @@ deterministik bir test modeli kullanılır).
 Tarayıcıda **http://127.0.0.1:8000** adresini açın. Arayüz Türkçe açılır; sağ üstten
 İngilizceye geçebilirsiniz.
 
-1. **Yeni persona**: isim, kısa açıklama ve (isteğe bağlı) bir kanal ya da video linki.
+1. **Yeni persona**: YouTube **kanal linkini** yapıştırın; isim boş bırakılırsa kanalın adı
+   kullanılır. Kanalın tüm videoları (en fazla 500, en yeniden eskiye) arka planda toplanır.
 2. **Kütüphane**: altyazılar arka planda alınır; ilerleme çubuğu kaç videonun hazır
-   olduğunu gösterir. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
+   olduğunu gösterir. **Kanallar** bölümünde kanal her gün yeni videolar için kendiliğinden
+   kontrol edilir ("Her gün kontrol et" anahtarı); "Şimdi kontrol et" beklemeden bakar.
+   Hazır olan her videoya Claude Haiku 5.5 ile 1–5 **konu etiketi** ve tek cümlelik bir
+   **yapay zekâ özeti** eklenir (video başına ≈ 0,001 $); etikete tıklamak listeyi süzer. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
    altyazı dosyası yükle). Satırdaki belge simgesi altyazıyı zaman damgalarıyla açar.
 3. **Sohbet**: her cümlenin solunda türü yazar. Düz yeşil çizgi = *kendi sözü* (alıntısı
    transkriptte doğrulandı), kesikli hardal = *videolarından yorum*, noktalı gri = *genel
    bilgi*. Numaralar ve ▶ zaman etiketleri YouTube'da ilgili saniyeyi açar.
+   Soru kutusunun üstündeki **Cevabın kaynağı** seçimiyle cevabı tek bir konudaki
+   videolarla sınırlayabilirsiniz (ör. yalnızca "Kariyer" videoları).
 4. **Profil**: isim, açıklama, diller, genel bilgi izni; personayı silme.
+
+**Arka plan ajanı ne zaman çalışır?** Yalnızca sunucu açıkken (dakikada bir bakar).
+Bilgisayar kapalıyken kaçırılan günlük kontrol, sunucu açıldıktan kısa süre sonra yapılır.
+Kapatmak için `.env`: `SYNC_ENABLED=false` (yeni video kontrolü) ve/veya
+`CLASSIFY_ENABLED=false` (konu etiketleri). Konu etiketleri gezinme amaçlıdır; cevaplar
+her zaman altyazı alıntılarına dayanır, etiketlere değil.
 
 Arayüz internete bağlanmaz (yazı tipleri ve kütüphaneler projede); yalnızca YouTube
 küçük resimleri `i.ytimg.com`'dan yüklenir.
@@ -144,6 +159,13 @@ Sohbet:
    persona "bu konuda konuşmamışım" der.
 8. `GET /api/v1/messages/{message_id}/evidence` → modelin gördüğü alıntılar, arama
    sıralamaları, doğrulama işaretleri, token ve maliyet (kanıt denetçisi)
+
+Kanal ve konular (Faz 4.5):
+
+9. `POST /api/v1/sources/{source_id}/sync` → kanalı şimdi kontrol et (yeni videolar ve
+   bekleyenler sıraya alınır); `PATCH /api/v1/sources/{source_id}` → `{"sync_enabled": false}`
+10. `GET /api/v1/personas/{id}/topics` → `[{"label": "Kariyer", "videos": 12}, …]`
+11. Konuya göre sohbet: `{"content": "...", "filters": {"topics": ["Kariyer"]}}`
 
 Ücretsiz arama testi (LLM çağırmaz): `GET /api/v1/personas/{id}/search?q=...`
 

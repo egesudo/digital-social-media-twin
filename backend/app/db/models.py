@@ -3,12 +3,14 @@
 Phase 2: personas, sources, videos, transcripts, segments, ingestion jobs.
 Phase 3: chunks (+ FTS5 keyword index, see rag/keyword_index.py), conversations,
 messages, citations, llm_calls.
+Phase 4.5: sync state on sources, topic labels + summary on videos.
 Every content row carries `persona_id` (directly or via its video) so the knowledge
 bases of different personas never mix.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -104,6 +106,12 @@ class Source(Base):
     title: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Phase 4.5: background re-sync (channel sources only)
+    sync_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_status: Mapped[str | None] = mapped_column(String(40))  # "ok" or an ErrorCode
+    last_sync_error: Mapped[str | None] = mapped_column(Text)
+    last_sync_new: Mapped[int] = mapped_column(Integer, default=0)
 
     persona: Mapped[Persona] = relationship(back_populates="sources")
     videos: Mapped[list[Video]] = relationship(back_populates="source")
@@ -128,6 +136,12 @@ class Video(Base):
     status: Mapped[str] = mapped_column(String(20), default=VideoStatus.DISCOVERED, index=True)
     error_code: Mapped[str | None] = mapped_column(String(40))
     error_detail: Mapped[str | None] = mapped_column(Text)
+    # Phase 4.5: AI-generated labels (never shown as the creator's own words)
+    summary: Mapped[str | None] = mapped_column(Text)
+    topics_json: Mapped[str | None] = mapped_column(Text)  # JSON list of labels
+    classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    classify_model: Mapped[str | None] = mapped_column(String(64))
+    classify_attempts: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow,
                                                  onupdate=utcnow)
@@ -136,6 +150,16 @@ class Video(Base):
     source: Mapped[Source | None] = relationship(back_populates="videos")
     transcripts: Mapped[list[Transcript]] = relationship(back_populates="video",
                                                          cascade="all, delete-orphan")
+
+    @property
+    def topics(self) -> list[str]:
+        if not self.topics_json:
+            return []
+        try:
+            data = json.loads(self.topics_json)
+        except ValueError:
+            return []
+        return [str(t) for t in data] if isinstance(data, list) else []
 
     @property
     def url(self) -> str | None:
@@ -294,7 +318,7 @@ class LLMCall(Base):
     message_id: Mapped[str | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"),
                                                    index=True)
     persona_id: Mapped[str | None] = mapped_column(String(32), index=True)
-    purpose: Mapped[str] = mapped_column(String(32))  # answer | rewrite
+    purpose: Mapped[str] = mapped_column(String(32))  # answer | rewrite | classify
     provider: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(64))
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)

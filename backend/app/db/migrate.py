@@ -16,6 +16,20 @@ log = logging.getLogger(__name__)
 # table -> [(column, SQL type + default)]
 ADDED_COLUMNS = {
     "personas": [("allow_general_knowledge", "BOOLEAN NOT NULL DEFAULT 1")],
+    "sources": [  # Phase 4.5
+        ("sync_enabled", "BOOLEAN NOT NULL DEFAULT 1"),
+        ("next_sync_at", "DATETIME"),
+        ("last_sync_status", "VARCHAR(40)"),
+        ("last_sync_error", "TEXT"),
+        ("last_sync_new", "INTEGER NOT NULL DEFAULT 0"),
+    ],
+    "videos": [  # Phase 4.5
+        ("summary", "TEXT"),
+        ("topics_json", "TEXT"),
+        ("classified_at", "DATETIME"),
+        ("classify_model", "VARCHAR(64)"),
+        ("classify_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ],
 }
 
 

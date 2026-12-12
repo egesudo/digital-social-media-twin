@@ -1,4 +1,4 @@
-"""REST endpoints for Phase 2 (personas, sources, videos, transcripts, jobs).
+"""REST endpoints: personas, sources (+ re-sync), videos, transcripts, jobs, topics.
 
 Prefix: /api/v1. Errors always look like {"error": {"code", "message", "details"}}.
 """
@@ -16,6 +16,7 @@ from ..container import Container
 from ..db.models import Chunk, IngestionJob, Persona, Segment, Source, Transcript, Video
 from ..errors import AppError, ErrorCode, NotFoundError
 from ..rag import keyword_index
+from ..rag.classify import persona_labels
 from . import schemas as s
 from .deps import get_container, get_db
 
@@ -38,6 +39,12 @@ def _stats(db: Session, persona_id: str) -> s.PersonaStats:
                           segments_total=segments, chunks_total=chunks, sources_total=sources)
 
 
+def _source_out(db: Session, src: Source) -> s.SourceOut:
+    out = s.SourceOut.model_validate(src)
+    out.video_count = db.scalar(select(func.count(Video.id)).where(Video.source_id == src.id)) or 0
+    return out
+
+
 def _persona_out(db: Session, p: Persona) -> s.PersonaOut:
     return s.PersonaOut(id=p.id, name=p.name, description=p.description,
                         avatar_url=None, languages=p.language_list,
@@ -53,7 +60,10 @@ def health(c: C):
                        youtube_api_key_configured=c.ingestion.data_api.available,
                        llm_key_configured=c.llm.configured,
                        transcript_languages=c.settings.language_list,
-                       embedding_model=c.embedder.name, answer_model=c.settings.llm_answer_model)
+                       embedding_model=c.embedder.name, answer_model=c.settings.llm_answer_model,
+                       scheduler_alive=c.scheduler.alive, auto_sync=c.settings.sync_enabled,
+                       sync_interval_hours=c.settings.sync_interval_hours,
+                       topic_labels=c.classifier.enabled)
 
 
 # ---- personas ----------------------------------------------------------------------
@@ -111,7 +121,7 @@ def add_source(persona_id: str, body: s.SourceCreate, db: DB, c: C):
     `/videos/ingest` to fetch their transcripts."""
     persona = c.ingestion.get_persona(db, persona_id)
     r = c.ingestion.add_url_source(db, persona, body.url, body.max_videos)
-    return s.AddSourceOut(source=r.source, kind=r.kind, added=r.added,
+    return s.AddSourceOut(source=_source_out(db, r.source), kind=r.kind, added=r.added,
                           already_present=r.already_present)
 
 
@@ -140,8 +150,48 @@ async def upload_subtitle(
 @router.get("/personas/{persona_id}/sources", response_model=list[s.SourceOut], tags=["sources"])
 def list_sources(persona_id: str, db: DB, c: C):
     c.ingestion.get_persona(db, persona_id)
-    return db.scalars(select(Source).where(Source.persona_id == persona_id)
-                      .order_by(Source.created_at.desc())).all()
+    sources = db.scalars(select(Source).where(Source.persona_id == persona_id)
+                         .order_by(Source.created_at.desc())).all()
+    return [_source_out(db, src) for src in sources]
+
+
+def _get_source(db: Session, source_id: str) -> Source:
+    src = db.get(Source, source_id)
+    if not src:
+        raise NotFoundError("Source", source_id)
+    return src
+
+
+@router.patch("/sources/{source_id}", response_model=s.SourceOut, tags=["sources"])
+def update_source(source_id: str, body: s.SourceUpdate, db: DB):
+    """Turn automatic re-sync of a channel on or off."""
+    src = _get_source(db, source_id)
+    if body.sync_enabled is not None:
+        src.sync_enabled = body.sync_enabled
+    db.commit()
+    return _source_out(db, src)
+
+
+@router.post("/sources/{source_id}/sync", response_model=s.SyncOut, tags=["sources"])
+def sync_source(source_id: str, db: DB, c: C):
+    """Check a channel for new uploads now (the background agent does this daily).
+    New videos and videos still waiting for a transcript are queued for ingestion."""
+    src = _get_source(db, source_id)
+    result = c.ingestion.sync_source(db, src)
+    if result.job is not None:
+        c.worker.submit(result.job.id)
+    return s.SyncOut(source=_source_out(db, src), new_videos=len(result.new_videos),
+                     job=result.job)
+
+
+# ---- topics (Phase 4.5) --------------------------------------------------------------
+@router.get("/personas/{persona_id}/topics", response_model=list[s.TopicOut], tags=["topics"])
+def list_topics(persona_id: str, db: DB, c: C):
+    """AI-generated topic labels across the persona's videos, most common first."""
+    c.ingestion.get_persona(db, persona_id)
+    counts = persona_labels(db, persona_id)
+    return [s.TopicOut(label=label, videos=n)
+            for label, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].casefold()))]
 
 
 # ---- videos ------------------------------------------------------------------------

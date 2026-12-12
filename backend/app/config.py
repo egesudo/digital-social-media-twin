@@ -34,9 +34,18 @@ class Settings(BaseSettings):
     transcript_languages: str = "tr,en"  # priority order, comma separated
     fetch_delay_seconds: float = 1.5  # politeness delay between YouTube requests
     network_retries: int = 3
-    max_channel_videos: int = 50
+    max_channel_videos: int = 500  # newest first; hard cap 500 per channel
     max_upload_mb: int = 5
     start_worker: bool = True  # tests disable the background thread
+
+    # --- background agent (Phase 4.5): channel re-sync + topic labelling ---
+    sync_enabled: bool = True          # re-check channel sources for new uploads
+    sync_interval_hours: float = 24.0  # per source; runs only while the server runs
+    scheduler_tick_seconds: float = 60.0
+    classify_enabled: bool = True      # topic labels + one-line summary per video
+    llm_classify_model: str = "claude-haiku-5-5"
+    classify_batch_size: int = 10      # videos per scheduler tick
+    classify_sample_chars: int = 24000  # transcript excerpt sent per video (≈6k tokens)
 
     # --- embeddings (Phase 3) ---
     embedding_backend: str = "fastembed"  # fastembed | hashing (offline, lexical-only fallback)

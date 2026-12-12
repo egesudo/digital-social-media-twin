@@ -11,6 +11,7 @@ import { ProgressBar } from '../components/ProgressBar.js';
 import { readiness } from './Dashboard.js';
 
 const MAX_LEN = 2000;
+const STARTER_TOPICS = 8;
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function ConversationList({ persona, items, activeId, onNew, onDelete }) {
@@ -35,7 +36,23 @@ function ConversationList({ persona, items, activeId, onNew, onDelete }) {
     </nav>`;
 }
 
-function Composer({ value, onChange, onSend, busy, disabled }) {
+/** Optional scope: answer only from videos labelled with one topic. */
+function TopicScope({ topics, value, onChange }) {
+  const { t } = useI18n();
+  const id = useId();
+  if (!topics.length) return null;
+  return html`
+    <div class="scope">
+      <label for=${`${id}-topic`}>${t('topics.scope')}</label>
+      <select id=${`${id}-topic`} class="input input--compact" value=${value}
+        onChange=${(e) => onChange(e.currentTarget.value)}>
+        <option value="">${t('topics.allVideos')}</option>
+        ${topics.map((x) => html`<option value=${x.label}>${t('topics.option', { topic: x.label, n: x.videos })}</option>`)}
+      </select>
+    </div>`;
+}
+
+function Composer({ value, onChange, onSend, busy, disabled, children }) {
   const { t } = useI18n();
   const id = useId();
   const ref = useRef(null);
@@ -55,6 +72,7 @@ function Composer({ value, onChange, onSend, busy, disabled }) {
 
   return html`
     <form class="composer" onSubmit=${(e) => { e.preventDefault(); onSend(); }}>
+      ${children}
       <label class="sr-only" for=${`${id}-q`}>${t('chat.questionLabel')}</label>
       <textarea id=${`${id}-q`} ref=${ref} class="composer__input" rows="1" value=${value}
         maxLength=${MAX_LEN} placeholder=${t('chat.placeholder')} disabled=${disabled}
@@ -69,6 +87,8 @@ function Composer({ value, onChange, onSend, busy, disabled }) {
 export function Chat({ persona, cid }) {
   const { t, health } = useI18n();
   const convs = useAsync(() => api.conversations(persona.id), [persona.id]);
+  const topicList = useAsync(() => api.topics(persona.id), [persona.id]);
+  const [topic, setTopic] = useState('');
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [loadError, setLoadError] = useState(null);
@@ -124,7 +144,7 @@ export function Chat({ persona, cid }) {
         setActiveId(id);
         navigate(`/p/${persona.id}/chat/${id}`, { replace: true });
       }
-      const res = await api.ask(id, q);
+      const res = await api.ask(id, q, topic ? { topics: [topic] } : undefined);
       setMessages((m) => [...m.filter((x) => x.id !== 'pending-user'), res.user_message, res.assistant_message]);
       convs.reload();
     } catch (err) {
@@ -156,6 +176,11 @@ export function Chat({ persona, cid }) {
   const { ready, working } = readiness(persona.stats);
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
   const llmMissing = health && health.llm_key_configured === false;
+  const topics = topicList.data || [];
+  const chooseTopic = (x) => {
+    setTopic(x);
+    document.querySelector('.composer__input')?.focus();
+  };
 
   if (!ready) {
     return html`<${EmptyState}
@@ -184,6 +209,14 @@ export function Chat({ persona, cid }) {
                   <li><button type="button" class="chip-btn" onClick=${() => send(t(k))}
                     disabled=${llmMissing}>${t(k)}</button></li>`)}
               </ul>
+              ${topics.length > 0 && html`
+                <p class="starters__sub" id="starter-topics">${t('topics.starterTitle')}</p>
+                <ul class="tags" aria-labelledby="starter-topics">
+                  ${topics.slice(0, STARTER_TOPICS).map((x) => html`
+                    <li><button type="button" class=${`tag${topic === x.label ? ' is-on' : ''}`}
+                      aria-pressed=${topic === x.label ? 'true' : 'false'}
+                      onClick=${() => chooseTopic(topic === x.label ? '' : x.label)}>${x.label}</button></li>`)}
+                </ul>`}
             </div>`}
 
           ${messages.map((m) => (m.role === 'user'
@@ -200,7 +233,9 @@ export function Chat({ persona, cid }) {
 
         <${ErrorNotice} error=${error} />
         <${Composer} value=${draft} onChange=${setDraft} onSend=${() => send()} busy=${pending}
-          disabled=${llmMissing} />
+          disabled=${llmMissing}>
+          <${TopicScope} topics=${topics} value=${topic} onChange=${setTopic} />
+        <//>
       </section>
     </div>`;
 }

@@ -14,6 +14,12 @@ export function fmtDate(iso, lang) {
     .format(new Date(iso));
 }
 
+export function fmtDateTime(iso, lang) {
+  if (!iso) return '';
+  return new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    .format(new Date(iso));
+}
+
 export function fmtDuration(sec, lang) {
   if (!sec) return '';
   const m = Math.round(sec / 60);
