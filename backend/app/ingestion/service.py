@@ -1,0 +1,286 @@
+"""Ingestion use-cases: adding sources, storing transcripts, building jobs.
+
+The API layer calls these; the background worker calls `store_transcript`.
+All methods take an explicit SQLAlchemy Session (no hidden globals) so they are easy to
+test and safe to call from the worker thread.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..config import Settings
+from ..db.models import (
+    IngestionJob,
+    PermissionStatus,
+    Persona,
+    Segment,
+    Source,
+    SourceType,
+    Transcript,
+    Video,
+    VideoStatus,
+    utcnow,
+)
+from ..errors import AppError, ErrorCode, NotFoundError
+from .pipeline import ProcessedTranscript, process
+from .providers.base import RawTranscript, TranscriptProvider, VideoMetadata
+from .providers.subtitle_file import SubtitleFileProvider
+from .providers.youtube_data_api import VideoMetadataResolver, YouTubeDataApiClient
+from .urls import parse_youtube_url
+
+log = logging.getLogger(__name__)
+
+# Which transcript represents a video when several exist (lower = preferred).
+_PROVIDER_RANK = {"subtitle_file": 0, "youtube_transcript_api": 1}
+
+
+@dataclass
+class AddSourceResult:
+    source: Source
+    kind: str
+    added: list[Video] = field(default_factory=list)
+    already_present: list[Video] = field(default_factory=list)
+    skipped_unavailable: int = 0
+
+
+def primary_transcript(video: Video) -> Transcript | None:
+    if not video.transcripts:
+        return None
+    return min(video.transcripts,
+               key=lambda t: (_PROVIDER_RANK.get(t.provider, 9), t.is_generated))
+
+
+class IngestionService:
+    def __init__(self, settings: Settings, transcript_provider: TranscriptProvider,
+                 data_api: YouTubeDataApiClient, metadata: VideoMetadataResolver,
+                 subtitle_provider: SubtitleFileProvider | None = None):
+        self.settings = settings
+        self.transcript_provider = transcript_provider
+        self.data_api = data_api
+        self.metadata = metadata
+        self.subtitles = subtitle_provider or SubtitleFileProvider()
+
+    # ---- lookups -----------------------------------------------------------------
+    @staticmethod
+    def get_persona(db: Session, persona_id: str) -> Persona:
+        persona = db.get(Persona, persona_id)
+        if not persona:
+            raise NotFoundError("Persona", persona_id)
+        return persona
+
+    @staticmethod
+    def get_video(db: Session, video_id: str) -> Video:
+        video = db.get(Video, video_id)
+        if not video:
+            raise NotFoundError("Video", video_id)
+        return video
+
+    # ---- sources -----------------------------------------------------------------
+    def _get_or_create_source(self, db: Session, persona: Persona, type_: str, external_id: str,
+                              url: str | None, title: str) -> Source:
+        src = db.scalar(select(Source).where(Source.persona_id == persona.id,
+                                             Source.type == type_,
+                                             Source.external_id == external_id))
+        if src is None:
+            src = Source(persona_id=persona.id, type=type_, external_id=external_id,
+                         url=url, title=title)
+            db.add(src)
+            db.flush()
+        return src
+
+    def _upsert_video(self, db: Session, persona: Persona, source: Source,
+                      meta: VideoMetadata) -> tuple[Video, bool]:
+        """Returns (video, created). Duplicate guard: one row per (persona, youtube id)."""
+        existing = db.scalar(select(Video).where(Video.persona_id == persona.id,
+                                                 Video.youtube_video_id == meta.video_id))
+        if existing:
+            return existing, False
+        video = Video(persona_id=persona.id, source_id=source.id, youtube_video_id=meta.video_id,
+                      title=meta.title or meta.video_id, channel_title=meta.channel_title,
+                      description=meta.description, published_at=meta.published_at,
+                      duration_s=meta.duration_s, thumbnail_url=meta.thumbnail_url,
+                      status=VideoStatus.DISCOVERED)
+        db.add(video)
+        db.flush()
+        return video, True
+
+    def add_url_source(self, db: Session, persona: Persona, url: str,
+                       max_videos: int | None = None) -> AddSourceResult:
+        ref = parse_youtube_url(url)
+
+        if ref.kind == "video":
+            meta = self.metadata.get_video(ref.video_id)
+            source = self._get_or_create_source(db, persona, SourceType.YOUTUBE_VIDEO,
+                                                ref.external_id, ref.canonical_url, meta.title)
+            video, created = self._upsert_video(db, persona, source, meta)
+            result = AddSourceResult(source=source, kind="video")
+            (result.added if created else result.already_present).append(video)
+        else:
+            limit = min(max_videos or self.settings.max_channel_videos, 500)
+            channel, metas = self.data_api.list_channel_videos(ref, limit)
+            source = self._get_or_create_source(db, persona, SourceType.YOUTUBE_CHANNEL,
+                                                channel.channel_id, ref.canonical_url,
+                                                channel.title)
+            source.last_synced_at = utcnow()
+            result = AddSourceResult(source=source, kind="channel")
+            for meta in metas:
+                video, created = self._upsert_video(db, persona, source, meta)
+                (result.added if created else result.already_present).append(video)
+
+        db.commit()
+        log.info("source added persona=%s kind=%s new=%d existing=%d", persona.id, result.kind,
+                 len(result.added), len(result.already_present))
+        return result
+
+    def add_subtitle_upload(self, db: Session, persona: Persona, data: bytes, *, filename: str,
+                            language_code: str, title: str = "", youtube_url: str | None = None,
+                            rights_confirmed: bool = False) -> Video:
+        """Uploads are processed synchronously: no network, and files are small."""
+        yt_id = parse_youtube_url(youtube_url).video_id if youtube_url else None
+        if youtube_url and yt_id is None:
+            raise AppError(ErrorCode.INVALID_URL, "youtube_url must point to a single video")
+        raw = self.subtitles.parse(data, language_code=language_code, video_id=yt_id,
+                                   filename=filename)
+
+        source = self._get_or_create_source(db, persona, SourceType.SUBTITLE_FILE, raw.video_id,
+                                            youtube_url, title or filename)
+        video = None
+        if yt_id:
+            video = db.scalar(select(Video).where(Video.persona_id == persona.id,
+                                                  Video.youtube_video_id == yt_id))
+        if video is None:
+            video = Video(persona_id=persona.id, source_id=source.id, youtube_video_id=yt_id,
+                          title=title or filename or raw.video_id, status=VideoStatus.DISCOVERED,
+                          thumbnail_url=(f"https://i.ytimg.com/vi/{yt_id}/mqdefault.jpg"
+                                         if yt_id else None))
+            db.add(video)
+            db.flush()
+        elif title:
+            video.title = title
+
+        permission = (PermissionStatus.USER_ATTESTED if rights_confirmed
+                      else PermissionStatus.UNVERIFIED)
+        self.store_transcript(db, video, raw, permission)
+        db.commit()
+        return video
+
+    # ---- transcripts -------------------------------------------------------------
+    def store_transcript(self, db: Session, video: Video, raw: RawTranscript,
+                         permission: str) -> Transcript:
+        """Process + persist. Idempotent: an identical re-fetch (same content hash) is a no-op."""
+        processed: ProcessedTranscript = process(raw)
+        if not processed.segments:
+            raise AppError(ErrorCode.NO_TRANSCRIPT, "Transcript is empty after cleaning")
+
+        existing = db.scalar(select(Transcript).where(
+            Transcript.video_id == video.id, Transcript.language_code == raw.language_code,
+            Transcript.provider == raw.provider))
+        if existing and existing.content_hash == processed.content_hash:
+            existing.fetched_at = utcnow()
+            existing.permission_status = permission
+            self._mark_processed(video)
+            log.info("transcript unchanged video=%s (hash match) — kept existing", video.id)
+            return existing
+        if existing:
+            db.delete(existing)
+            db.flush()
+
+        transcript = Transcript(
+            video_id=video.id, language_code=raw.language_code, language_name=raw.language_name,
+            detected_language=processed.detected_language, is_generated=raw.is_generated,
+            provider=raw.provider, source_type=raw.source_type, permission_status=permission,
+            content_hash=processed.content_hash, raw_json=json.dumps(raw.to_dict()),
+            stats_json=json.dumps(processed.stats), processing_status="completed",
+        )
+        transcript.segments = [Segment(idx=i, start_s=s.start, end_s=s.end, text=s.text)
+                               for i, s in enumerate(processed.segments)]
+        db.add(transcript)
+        db.flush()
+        db.refresh(video)
+        self._mark_processed(video)
+        if processed.stats.get("language_mismatch"):
+            log.warning("video=%s provider says %s but text looks like %s", video.id,
+                        raw.language_code, processed.detected_language)
+        return transcript
+
+    @staticmethod
+    def _mark_processed(video: Video) -> None:
+        video.status = VideoStatus.PROCESSED
+        video.error_code = None
+        video.error_detail = None
+
+    def reprocess_video(self, db: Session, video: Video) -> Video:
+        """Re-run the pipeline from stored raw provider output — no network needed.
+        Useful after improving cleaning/dedup rules."""
+        if not video.transcripts:
+            raise AppError(ErrorCode.NO_TRANSCRIPT, "Video has no stored transcript to reprocess")
+        for t in list(video.transcripts):
+            raw = RawTranscript.from_dict(json.loads(t.raw_json))
+            processed = process(raw)
+            t.segments = [Segment(idx=i, start_s=s.start, end_s=s.end, text=s.text)
+                          for i, s in enumerate(processed.segments)]
+            t.content_hash = processed.content_hash
+            t.detected_language = processed.detected_language
+            t.stats_json = json.dumps(processed.stats)
+        self._mark_processed(video)
+        db.commit()
+        return video
+
+    # ---- jobs --------------------------------------------------------------------
+    def create_ingest_job(self, db: Session, persona: Persona, video_ids: list[str] | None,
+                          retry_failed: bool = True) -> IngestionJob:
+        wanted = {VideoStatus.DISCOVERED} | ({VideoStatus.FAILED} if retry_failed else set())
+        q = select(Video).where(Video.persona_id == persona.id,
+                                Video.youtube_video_id.is_not(None))
+        if video_ids is not None:
+            q = q.where(Video.id.in_(video_ids))  # ids of other personas are silently excluded
+        else:
+            q = q.where(Video.status.in_(wanted))
+        videos = [v for v in db.scalars(q.order_by(Video.published_at.desc().nulls_last()))
+                  if v.status not in (VideoStatus.QUEUED, VideoStatus.FETCHING)]
+        if not videos:
+            raise AppError(ErrorCode.CONFLICT, "No videos to ingest (already processed or queued?)",
+                           http_status=409)
+        for v in videos:
+            v.status = VideoStatus.QUEUED
+            v.error_code = v.error_detail = None
+        job = IngestionJob(persona_id=persona.id, video_ids_json=json.dumps([v.id for v in videos]),
+                           total=len(videos))
+        db.add(job)
+        db.commit()
+        return job
+
+    # ---- output format -----------------------------------------------------------
+    @staticmethod
+    def unified_transcript(video: Video) -> dict:
+        """The project's unified transcript format (see docs/ARCHITECTURE.md §3C)."""
+        t = primary_transcript(video)
+        if t is None:
+            raise AppError(ErrorCode.NO_TRANSCRIPT, "Video has no transcript yet", http_status=404)
+        return {
+            "persona_id": video.persona_id,
+            "video_id": video.id,
+            "youtube_video_id": video.youtube_video_id,
+            "video_title": video.title,
+            "video_url": video.url,
+            "published_at": video.published_at.isoformat() if video.published_at else None,
+            "language": t.language_code,
+            "detected_language": t.detected_language,
+            "is_generated": t.is_generated,
+            "segments": [{"text": s.text, "start": s.start_s, "end": s.end_s} for s in t.segments],
+            "source_type": t.source_type,
+            "provider": t.provider,
+            "permission_status": t.permission_status,
+            "processing_status": t.processing_status,
+            "stats": json.loads(t.stats_json or "{}"),
+            "available_transcripts": [
+                {"language": x.language_code, "provider": x.provider, "is_generated": x.is_generated}
+                for x in video.transcripts
+            ],
+        }

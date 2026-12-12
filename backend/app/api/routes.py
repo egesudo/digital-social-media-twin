@@ -1,0 +1,194 @@
+"""REST endpoints for Phase 2 (personas, sources, videos, transcripts, jobs).
+
+Prefix: /api/v1. Errors always look like {"error": {"code", "message", "details"}}.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import __version__
+from ..container import Container
+from ..db.models import IngestionJob, Persona, Segment, Source, Transcript, Video
+from ..errors import AppError, ErrorCode, NotFoundError
+from . import schemas as s
+from .deps import get_container, get_db
+
+router = APIRouter(prefix="/api/v1")
+DB = Annotated[Session, Depends(get_db)]
+C = Annotated[Container, Depends(get_container)]
+
+
+# ---- helpers -----------------------------------------------------------------------
+def _stats(db: Session, persona_id: str) -> s.PersonaStats:
+    by_status = dict(db.execute(
+        select(Video.status, func.count()).where(Video.persona_id == persona_id)
+        .group_by(Video.status)).all())
+    segments = db.scalar(
+        select(func.count(Segment.id)).join(Transcript).join(Video)
+        .where(Video.persona_id == persona_id)) or 0
+    sources = db.scalar(select(func.count(Source.id)).where(Source.persona_id == persona_id)) or 0
+    return s.PersonaStats(videos_total=sum(by_status.values()), by_status=by_status,
+                          segments_total=segments, sources_total=sources)
+
+
+def _persona_out(db: Session, p: Persona) -> s.PersonaOut:
+    return s.PersonaOut(id=p.id, name=p.name, description=p.description,
+                        avatar_url=None, languages=p.language_list, created_at=p.created_at,
+                        updated_at=p.updated_at, last_used_at=p.last_used_at,
+                        stats=_stats(db, p.id))
+
+
+# ---- health ------------------------------------------------------------------------
+@router.get("/health", response_model=s.HealthOut, tags=["system"])
+def health(c: C):
+    return s.HealthOut(status="ok", version=__version__, worker_alive=c.worker.alive,
+                       youtube_api_key_configured=c.ingestion.data_api.available,
+                       llm_key_configured=c.settings.anthropic_api_key is not None,
+                       transcript_languages=c.settings.language_list)
+
+
+# ---- personas ----------------------------------------------------------------------
+@router.post("/personas", response_model=s.PersonaOut, status_code=201, tags=["personas"])
+def create_persona(body: s.PersonaCreate, db: DB):
+    p = Persona(name=body.name, description=body.description, languages=",".join(body.languages))
+    db.add(p)
+    db.commit()
+    return _persona_out(db, p)
+
+
+@router.get("/personas", response_model=list[s.PersonaOut], tags=["personas"])
+def list_personas(db: DB):
+    personas = db.scalars(select(Persona).order_by(
+        Persona.last_used_at.desc().nulls_last(), Persona.created_at.desc())).all()
+    return [_persona_out(db, p) for p in personas]
+
+
+@router.get("/personas/{persona_id}", response_model=s.PersonaOut, tags=["personas"])
+def get_persona(persona_id: str, db: DB, c: C):
+    return _persona_out(db, c.ingestion.get_persona(db, persona_id))
+
+
+@router.patch("/personas/{persona_id}", response_model=s.PersonaOut, tags=["personas"])
+def update_persona(persona_id: str, body: s.PersonaUpdate, db: DB, c: C):
+    p = c.ingestion.get_persona(db, persona_id)
+    if body.name is not None:
+        p.name = body.name.strip()
+    if body.description is not None:
+        p.description = body.description
+    if body.languages is not None:
+        p.languages = ",".join(body.languages)
+    db.commit()
+    return _persona_out(db, p)
+
+
+@router.delete("/personas/{persona_id}", status_code=204, tags=["personas"])
+def delete_persona(persona_id: str, db: DB, c: C):
+    db.delete(c.ingestion.get_persona(db, persona_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+# ---- sources -----------------------------------------------------------------------
+@router.post("/personas/{persona_id}/sources", response_model=s.AddSourceOut,
+             status_code=201, tags=["sources"])
+def add_source(persona_id: str, body: s.SourceCreate, db: DB, c: C):
+    """Add a YouTube video or channel URL. Videos are *discovered* here; call
+    `/videos/ingest` to fetch their transcripts."""
+    persona = c.ingestion.get_persona(db, persona_id)
+    r = c.ingestion.add_url_source(db, persona, body.url, body.max_videos)
+    return s.AddSourceOut(source=r.source, kind=r.kind, added=r.added,
+                          already_present=r.already_present)
+
+
+@router.post("/personas/{persona_id}/sources/subtitle", response_model=s.VideoOut,
+             status_code=201, tags=["sources"])
+async def upload_subtitle(
+    persona_id: str, db: DB, c: C,
+    file: Annotated[UploadFile, File(description=".srt or .vtt file")],
+    language: Annotated[str, Form(pattern=r"^[a-z]{2}(-[A-Z]{2})?$")],
+    title: Annotated[str, Form(max_length=300)] = "",
+    youtube_url: Annotated[str | None, Form()] = None,
+    rights_confirmed: Annotated[bool, Form()] = False,
+):
+    """Upload captions you are allowed to use. Linking a YouTube URL enables timestamp links."""
+    persona = c.ingestion.get_persona(db, persona_id)
+    limit = c.settings.max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise AppError(ErrorCode.FILE_TOO_LARGE, f"File exceeds {c.settings.max_upload_mb} MB",
+                       http_status=413)
+    return c.ingestion.add_subtitle_upload(
+        db, persona, data, filename=file.filename or "", language_code=language, title=title,
+        youtube_url=youtube_url or None, rights_confirmed=rights_confirmed)
+
+
+@router.get("/personas/{persona_id}/sources", response_model=list[s.SourceOut], tags=["sources"])
+def list_sources(persona_id: str, db: DB, c: C):
+    c.ingestion.get_persona(db, persona_id)
+    return db.scalars(select(Source).where(Source.persona_id == persona_id)
+                      .order_by(Source.created_at.desc())).all()
+
+
+# ---- videos ------------------------------------------------------------------------
+@router.get("/personas/{persona_id}/videos", response_model=list[s.VideoOut], tags=["videos"])
+def list_videos(persona_id: str, db: DB, c: C, status: str | None = None):
+    c.ingestion.get_persona(db, persona_id)
+    q = select(Video).where(Video.persona_id == persona_id)
+    if status:
+        q = q.where(Video.status == status)
+    return db.scalars(q.order_by(Video.published_at.desc().nulls_last(),
+                                 Video.created_at.desc())).all()
+
+
+@router.post("/personas/{persona_id}/videos/ingest", response_model=s.JobOut,
+             status_code=status.HTTP_202_ACCEPTED, tags=["videos"])
+def ingest_videos(persona_id: str, body: s.IngestRequest, db: DB, c: C):
+    persona = c.ingestion.get_persona(db, persona_id)
+    job = c.ingestion.create_ingest_job(db, persona, body.video_ids, body.retry_failed)
+    c.worker.submit(job.id)
+    return job
+
+
+@router.get("/videos/{video_id}", response_model=s.VideoOut, tags=["videos"])
+def get_video(video_id: str, db: DB, c: C):
+    return c.ingestion.get_video(db, video_id)
+
+
+@router.get("/videos/{video_id}/transcript", tags=["videos"])
+def get_transcript(video_id: str, db: DB, c: C):
+    """Transcript in the project's unified format (segments with start/end seconds)."""
+    return c.ingestion.unified_transcript(c.ingestion.get_video(db, video_id))
+
+
+@router.post("/videos/{video_id}/reprocess", response_model=s.VideoOut, tags=["videos"])
+def reprocess_video(video_id: str, db: DB, c: C):
+    """Re-run cleaning/dedup on the stored raw transcript (no YouTube request)."""
+    return c.ingestion.reprocess_video(db, c.ingestion.get_video(db, video_id))
+
+
+@router.delete("/videos/{video_id}", status_code=204, tags=["videos"])
+def delete_video(video_id: str, db: DB, c: C):
+    db.delete(c.ingestion.get_video(db, video_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+# ---- jobs --------------------------------------------------------------------------
+@router.get("/jobs/{job_id}", response_model=s.JobOut, tags=["jobs"])
+def get_job(job_id: str, db: DB):
+    job = db.get(IngestionJob, job_id)
+    if not job:
+        raise NotFoundError("Job", job_id)
+    return job
+
+
+@router.get("/personas/{persona_id}/jobs", response_model=list[s.JobOut], tags=["jobs"])
+def list_jobs(persona_id: str, db: DB, c: C):
+    c.ingestion.get_persona(db, persona_id)
+    return db.scalars(select(IngestionJob).where(IngestionJob.persona_id == persona_id)
+                      .order_by(IngestionJob.created_at.desc()).limit(50)).all()

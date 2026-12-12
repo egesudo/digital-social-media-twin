@@ -1,0 +1,16 @@
+{
+  "_note": "SYNTHETIC fixture shaped like youtube-transcript-api FetchedTranscript.to_raw_data(); not a real video.",
+  "video_id": "ZyXwVuTsRq9",
+  "language": "English",
+  "language_code": "en",
+  "is_generated": false,
+  "snippets": [
+    {"text": "Hey everyone, welcome back to the channel.", "start": 0.5, "duration": 3.0},
+    {"text": "Today I want to talk about whether AI will replace programmers.", "start": 3.5, "duration": 4.2},
+    {"text": "I don&#39;t think it will, at least not in the next decade.", "start": 7.7, "duration": 3.9},
+    {"text": "What it will do is change what we spend our time on.", "start": 11.6, "duration": 3.6},
+    {"text": "[Music]", "start": 15.2, "duration": 2.0},
+    {"text": "Writing code becomes cheaper, so judgment becomes more valuable.", "start": 17.2, "duration": 4.4},
+    {"text": "That is the skill I would invest in if I were starting out today.", "start": 21.6, "duration": 4.0}
+  ]
+}

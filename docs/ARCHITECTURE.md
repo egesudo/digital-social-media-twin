@@ -1,0 +1,489 @@
+# Digital Social Media Twin — Phase 1 Architecture & Plan
+
+> Status: **DRAFT for review** · Phase 1 deliverable · No application code yet.
+> Positioning: a **source-grounded knowledge & perspective assistant** built on a person's
+> published content — not a clone, not an impersonation.
+
+---
+
+## 0. Environment inspection (facts, not assumptions)
+
+| Item | Finding | Consequence |
+|---|---|---|
+| Python | 3.13.18, pip, venv available | Backend target: Python 3.12+ (3.13 OK) |
+| Node | v22, npm 10 | Not required — frontend is vanilla JS; Node only optional for tooling |
+| Hardware | 4 vCPU, 15 GB RAM, no GPU | CPU embedding models only; local LLMs (7B+) would be slow here |
+| Project dir | `/home/user` was empty — greenfield | No existing code to protect |
+| `youtube-transcript-api` | Cloned to `/home/user/vendor/youtube-transcript-api`, **v1.2.6** (commit `4658ea5`, 2026-12-03). Installed into `digital-twin/.venv`. Its test suite: **79 passed, 5 skipped, 1 failed** (the failure is a CLI test that shells out to the `poetry` binary, which isn't installed — not a library defect). | Library works offline; API verified from source (see §5.3) |
+| Network: `www.youtube.com` | **Blocked** by this cloud container's network policy. A live `fetch()` raised a raw `requests` `ProxyError` (not a library exception). | Live transcript fetching **cannot be tested in this container**. Development uses fixtures; real fetching runs on your local machine. |
+| Network: `www.googleapis.com` | Reachable | YouTube Data API v3 (official) is usable from here with an API key |
+| Even when YouTube is reachable | The library's own docs warn that YouTube blocks most **cloud-provider IPs** (`RequestBlocked` / `IpBlocked`) | A deployed server will need either residential proxies (paid) or a different authorized source. Local-first dev on a home connection is the realistic path. |
+
+### What `youtube-transcript-api` can and cannot do (verified from source)
+- ✅ `YouTubeTranscriptApi().fetch(video_id, languages=["tr","en"])` → `FetchedTranscript`
+  (`snippets[{text, start, duration}]`, `language`, `language_code`, `is_generated`).
+- ✅ `.list(video_id)` → `TranscriptList` with `find_manually_created_transcript()`,
+  `find_generated_transcript()`, `translate()`.
+- ⚠️ `duration` is *on-screen time*, **snippets can overlap** → we must normalize `end`.
+- ⚠️ Instances are **not thread-safe** (one `requests.Session` each) → one instance per worker.
+- ⚠️ Network errors (proxy/DNS/timeouts) surface as raw `requests` exceptions, not
+  `CouldNotRetrieveTranscript` → the adapter must catch both.
+- ❌ **Cannot list a channel's videos.** It is per-video only. Channel → video list needs
+  the YouTube Data API v3 (or a scraper like yt-dlp, which we avoid for policy reasons).
+- ❌ It uses YouTube's **undocumented internal endpoints**. Per your own rule (§3B), it is an
+  *experimentation provider*, never the sole production dependency.
+
+---
+
+## 1. Product architecture
+
+### 1.1 Core concepts
+```
+Persona ──< Source (youtube_channel | youtube_video | file_upload)
+   │            └──< Video ──< Transcript ──< Segment (raw, timestamped)
+   │                                └──< Chunk (retrieval unit, timestamp range) ── Embedding
+   └──< Conversation ──< Message ──< Citation → Chunk
+```
+- **Persona** = an isolated knowledge base + display identity. Everything below it carries
+  `persona_id`, and every query is hard-filtered on it (no cross-persona leakage).
+- **Source** = *how* content entered (a channel URL, a single video, an uploaded SRT/VTT).
+- **Transcript** = one language version of one video from one provider, with provenance
+  (`provider`, `is_generated`, `permission_status`).
+- **Chunk** = what the RAG engine retrieves: a group of consecutive segments (≈45–90 s)
+  with a precise `[start, end]` for deep-linking `youtube.com/watch?v=ID&t=123s`.
+
+### 1.2 Answer taxonomy (the product's core promise)
+Every answer is split into labelled claims:
+
+| Label | Meaning | Must have |
+|---|---|---|
+| `DIRECT` | The person explicitly said this | ≥1 citation + verbatim excerpt that **exists** in the cited chunk |
+| `INTERPRETATION` | Content suggests it, not stated explicitly | ≥1 citation, phrased as "Based on X, they seem to…" |
+| `GENERAL` | Model's own background knowledge | No citation; visually distinct; optional (can be disabled per persona) |
+| *Abstain* | Not enough evidence | "I couldn't find this in the indexed content" + closest related topics |
+
+Server-side validation (deterministic, not trusting the LLM) enforces these rules before
+the answer reaches the UI.
+
+---
+
+## 2. System architecture
+
+**Shape: a modular monolith.** One FastAPI process, clearly separated Python packages,
+one SQLite file, one on-disk vector index per persona, and a lightweight background worker
+(in-process task queue) for ingestion. No microservices, no message broker, no agent framework.
+
+```mermaid
+flowchart LR
+  subgraph Client["Browser (vanilla JS PWA)"]
+    UI[Dashboard · Create · Profile · Chat · Library]
+  end
+
+  subgraph API["FastAPI app (single process)"]
+    R[REST routers] --> SVC[Service layer]
+    SVC --> ING[Ingestion module]
+    SVC --> RAG[RAG engine]
+    SVC --> EVAL[Evaluation module]
+    ING --> Q[(Job queue<br/>in-process worker)]
+    subgraph Providers["Provider adapters"]
+      P1[YouTubeTranscriptApiProvider]
+      P2[SubtitleFileProvider SRT/VTT]
+      P3[YouTubeDataApiMetadata]
+      P4[WhisperProvider - later]
+    end
+    ING --> Providers
+    ING --> PROC[Processing pipeline<br/>clean→lang→normalize→segment→dedup→enrich]
+    PROC --> EMB[Embedder interface]
+    RAG --> EMB
+    RAG --> LLM[LLM interface]
+  end
+
+  subgraph Data["Local data (./data)"]
+    DB[(SQLite<br/>+ FTS5 keyword index)]
+    VEC[(Vector index per persona<br/>FAISS / numpy)]
+  end
+
+  UI <-->|JSON / SSE| R
+  PROC --> DB
+  EMB --> VEC
+  RAG --> DB
+  RAG --> VEC
+  P1 -.->|HTTPS| YT[(YouTube)]
+  P3 -.->|HTTPS + API key| YTAPI[(YouTube Data API v3)]
+  LLM -.->|HTTPS or localhost| LLMP[(LLM provider<br/>configurable)]
+```
+
+### 2.1 Proposed repository layout
+```
+digital-twin/
+├── backend/
+│   ├── app/
+│   │   ├── main.py              # FastAPI app factory, static file mount
+│   │   ├── config.py            # pydantic-settings, reads .env
+│   │   ├── db/                  # SQLAlchemy models, session, migrations (Alembic later)
+│   │   ├── api/                 # routers: personas, sources, videos, chat, eval, jobs
+│   │   ├── ingestion/
+│   │   │   ├── urls.py          # URL parsing & video-ID extraction
+│   │   │   ├── providers/       # base.py + one file per provider adapter
+│   │   │   ├── pipeline.py      # processing stages (pure functions, testable)
+│   │   │   └── worker.py        # background job runner
+│   │   ├── rag/
+│   │   │   ├── chunking.py  embeddings.py  index.py  retrieval.py
+│   │   │   ├── rerank.py    context.py     prompts/  generation.py  validation.py
+│   │   ├── llm/                 # LLMClient protocol + provider implementations
+│   │   └── eval/                # datasets, metrics (deterministic + judge), runner
+│   └── tests/                   # pytest; fixtures = real-shaped recorded transcripts
+├── frontend/                    # index.html, css/, js/ (ES modules), manifest.json, sw.js
+├── data/                        # gitignored: app.db, indexes/, uploads/
+├── docs/ARCHITECTURE.md
+├── .env.example  requirements.txt  README.md
+```
+
+---
+
+## 3. Recommended technology stack
+
+| Layer | Choice | Why | Cost |
+|---|---|---|---|
+| API | **FastAPI + Uvicorn** | Your preference; async, typed, auto OpenAPI docs | Free |
+| Validation | **Pydantic v2** (+ pydantic-settings) | Same models for API contracts and config | Free |
+| ORM / DB | **SQLAlchemy 2.0 + SQLite** (WAL mode) → PostgreSQL later | One-line URL change to migrate; Alembic for migrations | Free |
+| Keyword search | **SQLite FTS5** (built into Python's sqlite3) | BM25 keyword retrieval with zero extra dependencies; handles exact names/terms embeddings miss | Free |
+| Vector search | **FAISS `IndexFlatIP` per persona** (or plain numpy below ~50k chunks) | Exact search, no server, tiny per-persona files. Chroma is heavier and duplicates what SQLite already stores. | Free |
+| Embeddings | **Multilingual local model** — candidates: `intfloat/multilingual-e5-small` (fast, CPU) or `BAAI/bge-m3` (better, heavier). Behind an `Embedder` interface. | Turkish + English in **one** vector space → a Turkish question can find an English passage. Must verify exact model behaviour at implementation time. | Free (CPU); ~0.5–2 GB download |
+| Reranker (Phase 5) | Multilingual cross-encoder (e.g. `BAAI/bge-reranker-v2-m3`), optional | Biggest precision gain per effort; measured before adopting | Free, CPU-slow |
+| LLM | **`LLMClient` interface**; provider chosen by you (see Questions) | Generation quality matters most for faithfulness + Turkish fluency | Varies |
+| Transcript (dev) | **youtube-transcript-api 1.2.6**, pinned | Your request; best free option for experimentation | Free |
+| Channel listing | **YouTube Data API v3** (`channels.list` → uploads playlist → `playlistItems.list`) | Official, documented; 1 quota unit per 50 videos; 10,000 units/day free | Free (API key) |
+| Frontend | **Vanilla HTML/CSS/JS (ES modules)**, no build step | The UI is 5 screens; a framework adds tooling without solving a real problem yet | Free |
+| Streaming | **Server-Sent Events** for chat + job progress | Simpler than WebSockets for one-way streams | Free |
+| Tests | **pytest** + `responses`/fixtures; no live network in CI | Deterministic, fast | Free |
+
+**Deliberately *not* included:** LangChain/LlamaIndex (hide the concepts you want to learn),
+agent frameworks, Redis/Celery, Docker (optional later), any paid API without your OK.
+
+---
+
+## 4. Database schema (SQLite, Postgres-compatible)
+
+```sql
+personas(
+  id TEXT PK, name TEXT NOT NULL, slug TEXT UNIQUE, description TEXT,
+  avatar_path TEXT, default_languages TEXT,          -- JSON e.g. ["tr","en"]
+  allow_general_knowledge BOOL DEFAULT 1,
+  disclaimer_ack BOOL,                                -- creator confirmed lawful use
+  created_at, updated_at, last_used_at)
+
+sources(
+  id TEXT PK, persona_id FK, type TEXT,               -- youtube_channel|youtube_video|subtitle_file|audio_file
+  url TEXT, external_id TEXT,                         -- channel ID / video ID
+  title TEXT, auto_sync BOOL DEFAULT 0, last_synced_at,
+  UNIQUE(persona_id, type, external_id))
+
+videos(
+  id TEXT PK, persona_id FK, source_id FK,
+  youtube_video_id TEXT, title TEXT, channel_title TEXT,
+  published_at, duration_s INT, thumbnail_url TEXT, description TEXT,
+  status TEXT,                                        -- discovered|queued|fetching|processed|failed  (Phase 3 adds: indexed)
+  error_code TEXT, error_detail TEXT,
+  UNIQUE(persona_id, youtube_video_id))               -- duplicate-video guard (per persona)
+
+transcripts(
+  id TEXT PK, video_id FK, language_code TEXT, language_name TEXT,
+  is_generated BOOL, provider TEXT,                   -- youtube_transcript_api|subtitle_file|whisper|…
+  source_type TEXT,                                   -- youtube_caption|uploaded_srt|asr
+  permission_status TEXT,                             -- unverified|user_attested|verified|revoked
+  content_hash TEXT,                                  -- sha256 of normalized text → re-fetch dedup
+  raw_json TEXT,                                      -- provider output, for re-processing
+  fetched_at, processing_status TEXT, UNIQUE(video_id, language_code, provider))
+
+segments(
+  id INTEGER PK, transcript_id FK, idx INT,
+  start_s REAL, end_s REAL, text TEXT, text_hash TEXT)
+
+chunks(
+  id TEXT PK, persona_id FK, video_id FK, transcript_id FK,
+  seq INT, start_s REAL, end_s REAL, text TEXT, token_count INT,
+  language_code TEXT, published_at,                   -- denormalized for metadata filters
+  embedding_model TEXT, embedded_at)
+chunks_fts  -- FTS5 virtual table over chunks.text (persona_id UNINDEXED)
+
+ingestion_jobs(
+  id TEXT PK, persona_id FK, source_id FK, kind TEXT, -- discover|fetch|process|embed|reindex
+  status TEXT, progress INT, total INT, error TEXT, created_at, started_at, finished_at)
+
+conversations(id TEXT PK, persona_id FK, title TEXT, created_at, updated_at)
+messages(
+  id TEXT PK, conversation_id FK, role TEXT, content TEXT,
+  answer_json TEXT,                                   -- structured claims/labels
+  abstained BOOL, retrieval_debug TEXT,               -- retrieved ids + scores (evidence inspector)
+  created_at)
+citations(id PK, message_id FK, chunk_id FK, label TEXT, excerpt TEXT,
+          excerpt_verified BOOL, start_s REAL, end_s REAL)
+
+llm_calls(id PK, message_id FK NULL, purpose TEXT, provider TEXT, model TEXT,
+          input_tokens INT, output_tokens INT, latency_ms INT, cost_usd REAL, created_at)
+
+eval_cases(id PK, persona_id FK, question TEXT, expected_chunk_ids TEXT,
+           expected_video_ids TEXT, expected_behavior TEXT,  -- answer|abstain
+           must_mention TEXT, must_not_mention TEXT)
+eval_runs(id PK, config_json TEXT, created_at)
+eval_results(id PK, run_id FK, case_id FK, metrics_json TEXT, answer_json TEXT)
+```
+
+**Isolation rule:** `persona_id` is on `chunks` itself and on the FTS row; the vector index
+is a *separate file per persona* (`data/indexes/{persona_id}.faiss`). Leakage would require
+a bug in two independent places.
+
+**Dedup:**
+1. *Video level* — `UNIQUE(persona_id, youtube_video_id)`.
+2. *Transcript level* — `content_hash`; a re-fetch with the same hash is a no-op.
+3. *Segment level* — auto-captions repeat lines in rolling windows; we drop a segment whose
+   normalized text equals or is contained in the previous one (and merge its time range).
+
+---
+
+## 5. Transcript ingestion architecture
+
+### 5.1 Flow
+```
+URL input
+ → urls.parse()                     # watch?v=, youtu.be/, shorts/, embed/, live/, @handle, /channel/UC…
+ → Source row created
+ → [channel]  MetadataProvider.list_videos(channel)   (YouTube Data API v3)
+   [video]    MetadataProvider.get_video(id)          (Data API if key, else oEmbed-free fallback / title from user)
+ → Video rows (status=discovered)  ← user can select/deselect before fetching
+ → Job queue: for each video → TranscriptProvider.fetch(video_id, languages)
+ → Processing pipeline (pure functions):
+     clean → detect language → normalize timestamps → dedup segments
+     → enrich metadata → store segments → chunk → embed → index
+ → video.status = indexed | failed(error_code)
+```
+
+### 5.2 Provider interface (adapter pattern)
+```python
+class TranscriptProvider(Protocol):
+    name: str                         # "youtube_transcript_api"
+    source_type: str                  # "youtube_caption"
+    def available_languages(self, video_id: str) -> list[TranscriptTrackInfo]: ...
+    def fetch(self, video_id: str, languages: list[str]) -> RawTranscript: ...
+
+@dataclass
+class RawTranscript:                  # the unified format every provider must return
+    video_id: str; language_code: str; language_name: str
+    is_generated: bool; provider: str; source_type: str
+    segments: list[RawSegment]        # {text, start, duration|end}
+```
+Every provider maps its own errors to **our** error codes, so the UI and retries never depend
+on library internals:
+
+| Our code | From `youtube-transcript-api` | Retry? | User message |
+|---|---|---|---|
+| `NO_TRANSCRIPT` | `NoTranscriptFound`, `TranscriptsDisabled` | No | "No captions in TR/EN — upload an SRT/VTT instead" |
+| `VIDEO_UNAVAILABLE` | `VideoUnavailable`, `VideoUnplayable`, `InvalidVideoId` | No | "Video is private, deleted, or invalid" |
+| `AGE_RESTRICTED` | `AgeRestricted` | No | "Age-restricted video — captions unavailable" |
+| `BLOCKED` | `RequestBlocked`, `IpBlocked`, `PoTokenRequired` | Backoff, then stop batch | "YouTube is rate-limiting this network" |
+| `NETWORK` | raw `requests.exceptions.*` | Yes (×3, backoff) | "Network error" |
+| `PARSE_ERROR` | `YouTubeDataUnparsable` | No | "YouTube changed its format; library may need updating" |
+
+Language strategy: prefer **manual** captions in the persona's languages, then **auto-generated**
+in the original spoken language. We do **not** machine-translate transcripts at ingestion;
+translation would put words in the person's mouth. Cross-language search is handled by the
+multilingual embedder instead.
+
+### 5.3 Processing pipeline details
+| Stage | What it does | Why it matters |
+|---|---|---|
+| Clean | Unescape HTML, strip `[Music]`/`[Müzik]`/`[Applause]`, collapse whitespace, drop empty | Noise hurts embeddings and wastes tokens |
+| Language detect | Trust provider's `language_code`; sanity-check with a tiny detector | Auto-captions are sometimes mislabeled |
+| Timestamp normalize | `end = min(start+duration, next.start)`; enforce monotonic; round to 0.01 s | Library docs: snippets overlap |
+| Dedup | Rolling-caption repeat removal (see §4) | Prevents near-duplicate chunks dominating retrieval |
+| Segment → Chunk | Greedy merge of consecutive segments to ~200–350 tokens / ≤90 s, 1-segment overlap, prefer sentence-ending boundaries | Retrieval unit size is the #1 RAG quality lever; we'll measure it in Phase 5 |
+| Enrich | Attach title, published_at, language, `persona_id`; prepend title to embedding text (not display text) | Title context improves retrieval of short chunks |
+
+---
+
+## 6. RAG pipeline design
+
+```
+User query (+ last N turns)
+ 1. Query understanding   – rewrite follow-ups into a standalone query ("what about juniors?" →
+                            "AI impact on junior software engineers"); detect language.
+                            Cheap LLM call, skipped for first-turn questions.
+ 2. Query embedding       – same multilingual embedder (with e5 "query:" prefix if e5)
+ 3. Hybrid retrieval      – dense top-30 (FAISS, persona file only)
+                          + BM25 top-30 (FTS5 WHERE persona_id = ?)
+                          → Reciprocal Rank Fusion (k=60)
+ 4. Metadata filtering    – video_ids, language, published_at range (pre-filter where possible)
+ 5. Diversity / dedup     – MMR or "max 2 chunks per video", merge adjacent chunks of same video
+ 6. Reranking (Phase 5)   – cross-encoder top-30 → top-6; only if eval shows it helps
+ 7. Evidence gate         – if best score < threshold → ABSTAIN path (no generation of claims)
+ 8. Context assembly      – numbered evidence blocks:
+                              [S1] "Video title" (2024-03-01) 12:05–13:20
+                              <chunk text>
+                            token budget (e.g. 3–4k), order by relevance
+ 9. Generation            – system prompt: persona framing + rules + JSON output schema
+                            {claims:[{text, label, source_ids[], quote?}], abstain, followups[]}
+10. Validation (deterministic, server-side)
+                          – every source_id ∈ provided set, else drop claim
+                          – every DIRECT quote must fuzzy-match (≥0.9) text in cited chunk,
+                            else downgrade to INTERPRETATION + flag
+                          – claims with no citations must be GENERAL
+                          – persist retrieval_debug for the evidence inspector
+11. Response              – streamed answer + source cards (title, thumbnail, mm:ss link, excerpt)
+```
+
+**Why this order:** most "hallucinations" in RAG are actually retrieval failures. Logging
+retrieval results separately (`retrieval_debug`) is what lets the eval module tell you
+*where* a failure came from.
+
+**Voice & framing — DECIDED: first person, labelled.** The persona answers as "I" because
+that is the product experience you want, but with guardrails that keep the three claim types visible:
+
+| Claim label | First-person phrasing pattern | UI treatment |
+|---|---|---|
+| `DIRECT` | "I've said that … [S2 · 12:05]" — paraphrase + verified quote in the source card | Solid citation chip |
+| `INTERPRETATION` | "I haven't addressed this directly, but based on what I said about … I'd lean towards …" | Dashed chip + "interpretation" tag |
+| `GENERAL` | "This isn't from my content — generally speaking, …" | Grey block, no chip |
+| Abstain | "I haven't talked about this in the videos indexed here." | Suggests related topics |
+
+Hard rules: the persona never invents personal experiences, never claims to be the real person,
+and a persistent banner reads *"AI persona based on X's published videos — not X, not affiliated."*
+The validator (step 10) is the same for both voices; voice only changes the prompt template.
+
+---
+
+## 7. API endpoint proposal (REST, JSON, prefix `/api/v1`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Liveness + config sanity (LLM/embedder reachable) |
+| GET / POST | `/personas` | List (with KB stats) / create (multipart: name, description, avatar) |
+| GET / PATCH / DELETE | `/personas/{id}` | Profile, edit, delete (cascades index file) |
+| POST | `/personas/{id}/sources` | Add source: `{url}` or uploaded SRT/VTT → returns discovered videos |
+| GET | `/personas/{id}/sources` | List sources |
+| POST | `/sources/{id}/sync` | Discover new videos for a channel (Knowledge Evolution) |
+| GET | `/personas/{id}/videos?status=&q=` | Knowledge library |
+| POST | `/personas/{id}/videos/ingest` | `{video_ids[]}` → queue fetch+process jobs |
+| POST | `/videos/{id}/reindex` · DELETE `/videos/{id}` | Re-run pipeline / remove from KB |
+| GET | `/videos/{id}/transcript` | Segments with timestamps (evidence inspector) |
+| GET | `/jobs/{id}` · GET `/jobs/{id}/events` (SSE) | Ingestion progress |
+| POST / GET | `/personas/{id}/conversations` | New / list chats |
+| GET / DELETE | `/conversations/{id}` | Messages with citations |
+| POST | `/conversations/{id}/messages` (SSE stream) | Ask a question → stream answer then sources |
+| GET | `/messages/{id}/evidence` | Retrieved chunks + scores + validation flags |
+| GET | `/personas/{id}/suggested-questions` | From KB topics (generated once at index time, cached) |
+| POST | `/eval/runs` · GET `/eval/runs/{id}` | Run eval set, view metrics |
+| GET | `/stats/usage` | Tokens, latency, cost per day/persona |
+
+Frontend is served by the same FastAPI app (`/` → `frontend/`), so no CORS and API keys stay
+server-side.
+
+---
+
+## 8. MVP feature prioritization (MoSCoW)
+
+| Must (MVP) | Should (MVP+) | Could (later) | Won't (now) |
+|---|---|---|---|
+| Persona CRUD (name, avatar, description) | Channel discovery via YouTube Data API | Whisper ASR provider for authorized audio | Multi-persona comparison |
+| Single-video URL ingestion via youtube-transcript-api | Reranker | Auto-sync new videos (scheduled) | Autonomous agents |
+| SRT/VTT upload provider (works offline, fully authorized) | Query rewriting for follow-ups | Topic/theme map | Opinion-change tracking |
+| TR + EN, timestamps preserved | Suggested questions | PWA offline shell | User accounts / multi-tenant auth |
+| Hybrid retrieval, per-persona isolation | Date/language filters in UI | PostgreSQL + pgvector | Voice / avatar video |
+| Labelled answers + citations + abstention | Cost/latency dashboard | | Public sharing of personas |
+| Evidence inspector, conversation history | | | |
+| Deterministic eval suite (small dataset) | LLM-judge metrics | | |
+
+---
+
+## 9. Technical and legal risks
+
+### Technical
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| YouTube blocks requests (cloud IP / rate limit / `PoTokenRequired`) | **High** on servers, low-medium at home | Run ingestion locally; throttle (1–2 s between videos); SRT upload fallback; provider abstraction |
+| Library breaks when YouTube changes internals | Medium (it has happened repeatedly) | Pin version; error code `PARSE_ERROR`; raw transcripts stored so re-processing never needs re-fetching |
+| Auto-caption quality in Turkish (no punctuation, mis-hearings) | High | Chunk by time not sentences; BM25 + dense hybrid; quote-match is fuzzy |
+| Cross-lingual retrieval weaker than mono-lingual | Medium | Multilingual embedder; eval set has TR→EN cases |
+| Local LLM too weak for strict JSON + citations | Medium-high on CPU | Provider abstraction; constrained JSON output; validation layer catches failures |
+| Embedding model download size / first-run latency | Medium | Small model default; cached in `data/models` |
+| SQLite write contention with background worker | Low | WAL mode, single writer worker |
+
+### Legal / policy (not legal advice — confirm with a lawyer before any public launch)
+| Risk | Notes | Mitigation in design |
+|---|---|---|
+| **YouTube Terms of Service** | YouTube's ToS restrict accessing content by automated means outside YouTube's documented APIs without permission. `youtube-transcript-api` uses undocumented endpoints. The official `captions.download` endpoint only works for videos you own or are authorized to edit (OAuth by the channel owner). | Treat the library as a **personal/research tool**; `permission_status` on every transcript; production path = creator-authorized OAuth or uploaded files |
+| **Copyright** in transcripts | Spoken content is the creator's work; storing and showing long excerpts ≠ automatically fair use | Show short excerpts + link to the original timestamp (sends traffic to the creator); no bulk transcript export |
+| **Personality rights / impersonation** (e.g. Turkish Civil Code art. 24, publicity rights elsewhere) | A chatbot "speaking as" a real person can mislead or harm reputation | Third-person default; persistent "AI assistant based on published content — not affiliated with X" banner; never fabricate quotes (enforced by validator) |
+| **Personal data (KVKK / GDPR)** | Public figures' statements are still personal data | Store only published content; deletion endpoint per persona/video; no private data ingestion |
+| **AI transparency rules** (e.g. EU AI Act transparency obligations for chatbots) | Users must know they're talking to an AI | UI labelling of AI-generated vs. source evidence is already a core requirement |
+
+---
+
+## 10. Development roadmap
+
+| Phase | Scope | Exit criteria (tests that must pass) | Rough effort |
+|---|---|---|---|
+| **1** ✅ | This document + your answers to open questions (§11) | You approve | — |
+| **2** ✅ Ingestion | Project skeleton, config, DB models, URL parser, `YouTubeTranscriptApiProvider`, `SubtitleFileProvider`, processing pipeline, job worker, minimal API | URL parser covers ~15 URL shapes; pipeline unit tests on recorded TR/EN fixtures; error mapping tests; a real fetch works **on your machine** | 1–2 sessions |
+| **3** RAG + chat | Chunking, embeddings, FAISS + FTS5 hybrid, prompt, LLM client, validation, abstention, conversation history (API only) | Isolation test (persona A can never retrieve B); citation-validator unit tests; end-to-end answer on fixture persona | 2 sessions |
+| **4** UI | 5 screens, SSE streaming, source cards, evidence drawer, responsive layout | Manual walkthrough on desktop + mobile widths; Playwright smoke test | 1–2 sessions |
+| **5** Eval + optimize | 30–50 case dataset, deterministic metrics, optional LLM judge, latency/cost tracking, chunk-size/top-k/reranker experiments | Report with before/after numbers | 1–2 sessions |
+
+### Evaluation module preview (Phase 5, designed now so Phase 3 logs the right data)
+| Metric | How | Deterministic? |
+|---|---|---|
+| Retrieval relevance / Recall@k / MRR | Expected chunk/video IDs vs retrieved | ✅ |
+| Context precision | Fraction of context chunks cited or labelled relevant | ✅ (+judge optional) |
+| Citation accuracy | Cited IDs ⊆ provided IDs; DIRECT quotes found in chunk | ✅ |
+| Timestamp accuracy | Cited [start,end] overlaps expected range | ✅ |
+| Abstention accuracy | `expected_behavior=abstain` cases → did it abstain? | ✅ |
+| Faithfulness / hallucination rate | Claim-level NLI or LLM judge vs. cited text | ⚠️ judge |
+| Answer relevance | must_mention / must_not_mention keywords + judge | partly |
+| Latency, tokens, cost | From `llm_calls` table | ✅ |
+
+Failure attribution: *retrieval miss* (expected chunk not in top-k) → *context miss* (retrieved
+but cut by budget) → *generation miss* (in context but not used/misused). Each case is tagged
+with the first stage that failed.
+
+---
+
+## 11. Decisions log (answered 2026-12-12)
+| Question | Decision | Effect on design |
+|---|---|---|
+| Where does it run? | **User's own computer** | Dev/tests here with recorded fixtures; real fetching on your machine; README covers local setup |
+| LLM provider | **Claude API** | `ClaudeClient` behind `LLMClient`; small/cheap model for query rewrite, stronger model for answers; prompt caching for the system prompt; `ANTHROPIC_API_KEY` in `.env` only |
+| Channel video listing | **YouTube Data API v3 key** | `YouTubeDataApiMetadataProvider`; `YOUTUBE_API_KEY` in `.env`; without a key, channel URLs show a clear "add key" message and single-video URLs still work |
+| Answer voice | **First person, labelled** | See §6 voice table; banner + validator mandatory |
+| Code delivery | **GitHub repo, one commit per phase** | `.gitignore` excludes `.venv/`, `data/`, `.env`, `vendor/` |
+| User's OS | **Windows** | README uses PowerShell; paths via `pathlib`; no POSIX-only tooling; SQLite/FAISS wheels available on Windows |
+| UI language | **Turkish + English**, default Turkish | `frontend/js/i18n.js` dictionary; language switcher in header; API error codes are language-neutral, UI translates them |
+| Phase 1 approval | **Approved** — Phase 2 started | — |
+
+## 12. Critical assumptions to confirm
+1. MVP is **single-user, local** (no login, no multi-tenant), run on your own computer.
+2. Transcripts via `youtube-transcript-api` are for **personal/research use**; public launch
+   requires an authorized source.
+3. Answers are in the **language of the question** (TR question → TR answer, even if sources are EN).
+4. Scale for MVP: ≤ 10 personas × ≤ 300 videos each (≈ 50k chunks total) — brute-force/flat
+   vector search is sufficient.
+5. ~~Third-person answer voice by default.~~ → first person, labelled (see §11).
+
+---
+
+## 13. Phase 2 implementation notes (2026-12-12)
+- Implemented as designed in §4–§5 with these concrete choices:
+  - Video statuses: `discovered → queued → fetching → processed | failed`. `indexed` arrives with Phase 3.
+  - Worker: one daemon thread + DB-persisted jobs (recovered on restart); `NETWORK` errors retried with
+    exponential backoff; `BLOCKED` stops the batch and returns remaining videos to `discovered`.
+  - Multiple transcripts per video are allowed (e.g. YouTube caption + uploaded SRT). The *primary*
+    transcript is: uploaded file > manual caption > auto-generated.
+  - `POST /videos/{id}/reprocess` re-runs the pipeline from stored raw provider output — no re-fetch.
+  - Segment dedup removes word overlaps of **≥3 words** only; 2-word overlaps are kept on purpose
+    (common legitimate repeats in Turkish speech such as "bir de").
+  - Metadata for single videos: Data API (if key) → oEmbed → placeholder; ingestion never fails on metadata.
+- **Not yet verified live:** YouTube Data API v3 calls and oEmbed (google docs site and youtube.com are
+  blocked from the dev container). Covered by mocked tests; first real run on the user's machine
+  is the final check (`scripts/check_youtube.py <channel-url>`).
+- Test fixtures are **synthetic** transcripts shaped like the library's real output (couldn't record real
+  ones from the dev container).

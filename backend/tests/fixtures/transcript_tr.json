@@ -1,0 +1,21 @@
+{
+  "_note": "SYNTHETIC fixture shaped like youtube-transcript-api FetchedTranscript.to_raw_data(); not a real video.",
+  "video_id": "AbCdEfGhIj0",
+  "language": "Turkish (auto-generated)",
+  "language_code": "tr",
+  "is_generated": true,
+  "snippets": [
+    {"text": "[Müzik]", "start": 0.0, "duration": 3.2},
+    {"text": "merhaba arkadaşlar bugün yapay zeka", "start": 3.2, "duration": 4.1},
+    {"text": "merhaba arkadaşlar bugün yapay zeka ve yazılım", "start": 5.0, "duration": 4.0},
+    {"text": "zeka ve yazılım mühendisliği hakkında konuşacağız", "start": 7.4, "duration": 4.4},
+    {"text": "bence yapay zeka yazılımcıların işini bitirmeyecek", "start": 11.8, "duration": 5.0},
+    {"text": "ama işin doğası çok değişecek", "start": 15.9, "duration": 3.9},
+    {"text": "ama işin doğası çok değişecek", "start": 17.0, "duration": 2.0},
+    {"text": "&gt;&gt; özellikle junior pozisyonlar için bu bir risk", "start": 19.8, "duration": 4.6},
+    {"text": "", "start": 24.4, "duration": 1.0},
+    {"text": "şirketler daha az ama daha iyi mühendis arayacak", "start": 25.4, "duration": 5.1},
+    {"text": "bu yüzden temel bilgisayar bilimini iyi öğrenmek şart", "start": 30.1, "duration": 5.3},
+    {"text": "[Alkış]", "start": 35.4, "duration": 1.5}
+  ]
+}
