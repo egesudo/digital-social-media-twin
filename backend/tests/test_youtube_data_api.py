@@ -76,7 +76,8 @@ def test_list_channel_videos_paginates_and_batches(yt):
     assert len(playlist_calls) == 3 and len(video_calls) == 3  # 50+50+20
     ch = next(r for r in yt.requests if r.url.path.endswith("/channels"))
     assert ch.url.params["forHandle"] == "@test"
-    assert all(r.url.params["key"] == "KEY" for r in yt.requests)
+    assert all(r.headers["X-Goog-Api-Key"] == "KEY" for r in yt.requests)
+    assert all("key" not in r.url.params for r in yt.requests)
 
 
 def test_max_videos_limits_requests(yt):

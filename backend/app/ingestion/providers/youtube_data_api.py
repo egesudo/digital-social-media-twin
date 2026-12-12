@@ -77,7 +77,10 @@ class YouTubeDataApiClient:
             raise AppError(ErrorCode.API_KEY_MISSING,
                            "YOUTUBE_API_KEY is not set; channel URLs need it", http_status=400)
         try:
-            resp = self._client.get(f"{API_BASE}/{resource}", params={**params, "key": self._key})
+            # The key goes in Google's documented X-Goog-Api-Key header, not the URL, so it
+            # never lands in access logs, proxies or exception messages that print URLs.
+            resp = self._client.get(f"{API_BASE}/{resource}", params=params,
+                                    headers={"X-Goog-Api-Key": self._key})
         except httpx.HTTPError as exc:
             raise AppError(ErrorCode.NETWORK, f"{type(exc).__name__}: {exc}", http_status=502) from exc
         if resp.status_code == 200:

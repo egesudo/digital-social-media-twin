@@ -92,6 +92,22 @@ Beklenen çıktı: mevcut altyazı dilleri, seçilen dil, temizleme istatistikle
 satırlar zaman damgalarıyla. `BLOCKED` görürseniz YouTube o ağı geçici olarak engelliyor
 demektir (bir süre bekleyin / başka ağ deneyin).
 
+### Kanal linkinden uçtan uca kontrol (altyazı + konu etiketleri)
+
+```powershell
+.venv\Scripts\python scripts\check_channel.py "https://www.youtube.com/@kanal" --max-videos 5
+```
+
+Uygulamanın kendi işlem hattını geçici bir veritabanında çalıştırır (gerçek `data/app.db`
+değişmez): kanalın en yeni videolarını listeler, altyazıları çeker, parçalayıp dizinler,
+sonra Claude Haiku 5.5 ile her videoya konu etiketi ve özet üretir. Her adım ✓/✗ ile
+raporlanır; çıkış kodu 0 ise kanal linki bu makinede baştan sona çalışıyor demektir.
+`YOUTUBE_API_KEY` gerekir; konu etiketleri için `ANTHROPIC_API_KEY` (5 video < 1 sent).
+Etiketlemeyi atlamak için `--no-classify`.
+
+> Bulut sunucularından (veri merkezi IP'leri) YouTube altyazı isteklerini genelde
+> `BLOCKED` ile reddeder; bu kontrolü kendi bilgisayarınızda/ev bağlantınızda çalıştırın.
+
 ## 2. Testler
 
 ```powershell
@@ -205,8 +221,9 @@ backend/app/
     chat.py            soru → yeniden yazım → arama → cevap → doğrulama → kayıt
   llm/                 Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
   api/                 REST uç noktaları + şemalar
-backend/tests/         215 test
+backend/tests/         240 test
 scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
+scripts/check_channel.py    kanal linki → altyazı → dizin → konu etiketi, uçtan uca kontrol
 scripts/prepare_models.py   gömme modelini indirir, Claude erişimini dener
 ```
 
