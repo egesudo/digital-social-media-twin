@@ -14,6 +14,7 @@ completely different scales) can be combined without calibration.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -22,11 +23,15 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import Settings
 from ..db.models import Chunk, Segment
+from ..errors import AppError
 from ..ingestion.urls import youtube_timestamp_url
 from . import keyword_index
 from .embeddings import Embedder
+from .rerank import Reranker
 from .text import estimate_tokens
 from .vector_index import SearchFilters, VectorIndex, _naive
+
+log = logging.getLogger(__name__)
 
 RRF_K = 60
 MERGE_GAP_S = 2.0  # chunks closer than this (same video) become one evidence block
@@ -40,6 +45,7 @@ class Candidate:
     keyword_score: float | None = None
     keyword_rank: int | None = None
     rrf: float = 0.0
+    rerank_score: float | None = None
 
     def debug(self) -> dict:
         return {"chunk_id": self.chunk.id, "video_id": self.chunk.video_id,
@@ -48,6 +54,8 @@ class Candidate:
                 "dense_rank": self.dense_rank,
                 "keyword_score": None if self.keyword_score is None else round(self.keyword_score, 4),
                 "keyword_rank": self.keyword_rank, "rrf": round(self.rrf, 5),
+                "rerank_score": (None if self.rerank_score is None
+                                 else round(self.rerank_score, 4)),
                 "preview": self.chunk.text[:160]}
 
 
@@ -85,6 +93,7 @@ class RetrievalResult:
     selected: list[Candidate] = field(default_factory=list)
     evidence: list[EvidenceBlock] = field(default_factory=list)
     indexed_chunks: int = 0
+    rerank_error: str | None = None
 
     @property
     def best_dense(self) -> float:
@@ -93,6 +102,7 @@ class RetrievalResult:
 
     def debug(self) -> dict:
         return {"query": self.query, "indexed_chunks": self.indexed_chunks,
+                "rerank_error": self.rerank_error,
                 "candidates": [c.debug() for c in self.candidates[:30]],
                 "selected": [c.chunk.id for c in self.selected],
                 "evidence": [{k: v for k, v in e.to_dict().items() if k != "text"}
@@ -113,10 +123,31 @@ def _passes(chunk: Chunk, f: SearchFilters | None) -> bool:
 
 
 class Retriever:
-    def __init__(self, settings: Settings, embedder: Embedder, vectors: VectorIndex):
+    def __init__(self, settings: Settings, embedder: Embedder, vectors: VectorIndex,
+                 reranker: Reranker | None = None):
         self.settings = settings
         self.embedder = embedder
         self.vectors = vectors
+        self.reranker = reranker
+
+    def _rerank(self, query: str, cands: list[Candidate], result: RetrievalResult
+                ) -> list[Candidate]:
+        """Reorder the top N by cross-encoder score; the rest keep their fused order. A
+        reranker failure never fails the question: we fall back to the fused order."""
+        n = self.settings.rerank_candidates
+        if self.reranker is None or len(cands) < 2 or n < 2:
+            return cands
+        head, tail = cands[:n], cands[n:]
+        try:
+            scores = self.reranker.scores(
+                query, [f"{c.chunk.video.title}\n{c.chunk.text}" for c in head])
+        except AppError as exc:
+            log.warning("reranking failed (%s); using fused order", exc.message)
+            result.rerank_error = exc.code.value
+            return cands
+        for c, score in zip(head, scores, strict=True):
+            c.rerank_score = score
+        return sorted(head, key=lambda c: -(c.rerank_score or 0.0)) + tail
 
     def retrieve(self, db: Session, persona_id: str, query: str,
                  filters: SearchFilters | None = None, top_k: int | None = None) -> RetrievalResult:
@@ -126,9 +157,11 @@ class Retriever:
         if result.indexed_chunks == 0:
             return result
 
-        dense = self.vectors.search(db, persona_id, self.embedder.embed_query(query),
-                                    s.retrieval_candidates, filters)
-        keyword = keyword_index.search(db, persona_id, query, s.retrieval_candidates * 2)
+        dense = (self.vectors.search(db, persona_id, self.embedder.embed_query(query),
+                                     s.retrieval_candidates, filters)
+                 if s.retrieval_mode != "keyword" else [])
+        keyword = (keyword_index.search(db, persona_id, query, s.retrieval_candidates * 2)
+                   if s.retrieval_mode != "dense" else [])
 
         cands: dict[str, Candidate] = {}
         ids = {cid for cid, _ in dense} | {cid for cid, _ in keyword}
@@ -149,9 +182,10 @@ class Retriever:
                 break
             c = cands.setdefault(cid, Candidate(chunks[cid]))
             c.keyword_score, c.keyword_rank = score, kw_rank
-            c.rrf += 1.0 / (RRF_K + kw_rank)
+            c.rrf += s.keyword_weight / (RRF_K + kw_rank)
 
-        result.candidates = sorted(cands.values(), key=lambda c: -c.rrf)
+        result.candidates = self._rerank(query, sorted(cands.values(), key=lambda c: -c.rrf),
+                                         result)
         result.selected = self._diversify(result.candidates, top_k, s.retrieval_max_per_video)
         result.evidence = assemble_context(db, result.selected, s.context_token_budget)
         return result
@@ -197,7 +231,9 @@ def assemble_context(db: Session, selected: list[Candidate], token_budget: int
                 groups.append(current)
                 current = [c]
         groups.append(current)
-    groups.sort(key=lambda g: -max(c.rrf for c in g))
+    # most relevant first, in selection order (= reranked order when a reranker ran)
+    position = {id(c): i for i, c in enumerate(selected)}
+    groups.sort(key=lambda g: min(position[id(c)] for c in g))
 
     blocks: list[EvidenceBlock] = []
     used = 0

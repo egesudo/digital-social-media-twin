@@ -1,0 +1,18 @@
+id: EvalVid0015
+title: Mentoring junior developers remotely: what failed and what worked
+language: en
+published: 2025-03-21
+captions: manual
+description: Lessons from a year of leading four junior developers, mostly remotely.
+
+Hi everyone. Last year I became a team lead and four junior developers joined my team. For the first six months we were almost fully remote. Some things I tried failed badly, and some worked really well, so I want to share both.
+
+The biggest failure was assuming that silence means everything is fine. In an office you see when someone is stuck. Remotely, a junior can be stuck for two days and you will never know, because they do not want to look stupid. I learned this the hard way when a simple task took a whole week.
+
+What worked was scheduled pair programming. I now do pairing sessions twice a week with each junior, one hour each. We do not wait for a problem. We just work together, and the questions come naturally when you are sharing a screen and coding.
+
+The second thing that worked was a written onboarding document. Every question a new person asked went into the document. After three months it was forty pages, and the last junior who joined needed half the time to become productive.
+
+One thing I decided not to do is require cameras to be on. Some people find it exhausting, and I care about the work, not about seeing faces all day.
+
+Honestly though, even with all of this, I felt that remote mentoring had limits. That is a big part of why I started going to the office again, but that is a story for another video.

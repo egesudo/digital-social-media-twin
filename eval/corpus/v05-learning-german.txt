@@ -1,0 +1,18 @@
+id: EvalVid0005
+title: Learning German in nine months: what actually worked
+language: en
+published: 2023-10-08
+captions: manual
+description: I went from zero to passing the B1 exam in nine months while working full time.
+
+Hello! Nine months ago I started learning German from zero, and last month I passed the B1 exam. I work full time as a developer, so I had maybe an hour a day. In this video I want to share what actually worked and the big mistake I made at the beginning.
+
+The mistake first. I started with a thick grammar book because I thought I needed to understand all the rules before speaking. I spent six weeks on grammar tables and I could not order a coffee. Grammar is important, but starting with grammar books first was a mistake for me. It killed my motivation.
+
+What worked was spaced repetition. I used Anki every single day, twenty new cards a day, no exceptions. Even on vacation. The daily habit mattered more than the number of cards. After nine months I had around four thousand words in my deck.
+
+The second thing that worked was a tandem partner. I found a German guy who wanted to practise Turkish, and we met online twice a week for an hour, thirty minutes in each language. Speaking with a real person was scary at first, but it is the reason I could actually talk in the exam.
+
+For listening I used podcasts made for learners with slow, clear German, usually while cooking. And in the last two months I switched my phone language to German, which was annoying but very effective.
+
+If I started again, I would start speaking from week one, even badly. Nobody cares about your mistakes as much as you do.

@@ -101,7 +101,8 @@ def test_upload_creates_chunks_embeddings_and_stats(client):
     assert stats["chunks_total"] == len(chunks) and stats["by_status"] == {"indexed": 2}
 
 
-def test_search_ranks_relevant_video_first_with_timestamp_links(client):
+def test_search_ranks_relevant_video_first_with_timestamp_links(make_client):
+    client = make_client(retrieval_mode="hybrid")
     p, v1, _ = _kb(client)
     r = client.get(f"/api/v1/personas/{p['id']}/search", params={"q": "junior yazılımcılar için risk"})
     assert r.status_code == 200, r.text
@@ -112,13 +113,68 @@ def test_search_ranks_relevant_video_first_with_timestamp_links(client):
     assert body["candidates"][0]["keyword_rank"] is not None
 
 
-def test_turkish_inflections_match_via_prefix_search(client):
+def test_turkish_inflections_match_via_prefix_search(make_client):
+    client = make_client(retrieval_mode="hybrid")  # keyword search is opt-in since Phase 5
     p, v1, _ = _kb(client)
     # "yazılımcılarımızın" never occurs; prefix "yazil" must still hit the AI video via FTS
     body = client.get(f"/api/v1/personas/{p['id']}/search",
                       params={"q": "yazılımcılarımızın geleceği"}).json()
     kw_hits = [c for c in body["candidates"] if c["keyword_rank"] is not None]
     assert kw_hits and all(c["video_id"] == v1["id"] for c in kw_hits)
+
+
+def test_default_dense_mode_ranks_relevant_video_first(client):
+    p, v1, _ = _kb(client)
+    body = client.get(f"/api/v1/personas/{p['id']}/search",
+                      params={"q": "junior yazılımcılar için risk"}).json()
+    assert body["evidence_blocks"][0]["video_id"] == v1["id"]
+    assert all(c["keyword_rank"] is None for c in body["candidates"])  # FTS not consulted
+
+
+def test_keyword_weight_scales_the_keyword_contribution(make_client):
+    from app.rag.retrieval import RRF_K
+    client = make_client(retrieval_mode="keyword", keyword_weight=0.5)
+    p, _, _ = _kb(client)
+    top = client.get(f"/api/v1/personas/{p['id']}/search",
+                     params={"q": "junior yazılımcılar"}).json()["candidates"][0]
+    assert top["dense_rank"] is None and top["keyword_rank"] == 1
+    assert abs(top["rrf"] - 0.5 / (RRF_K + 1)) < 1e-5
+
+
+class WordReranker:
+    """Scores a passage by whether it contains a word: lets a test force an order."""
+    name = "fake-reranker"
+
+    def __init__(self, word, fail=False):
+        self.word, self.fail, self.calls = word, fail, 0
+
+    def scores(self, query, passages):
+        from app.errors import AppError, ErrorCode
+        self.calls += 1
+        if self.fail:
+            raise AppError(ErrorCode.EMBEDDING_ERROR, "model missing")
+        return [1.0 if self.word in p.lower() else 0.0 for p in passages]
+
+
+def test_reranker_reorders_the_top_candidates(make_client):
+    rr = WordReranker("menemen")
+    client = make_client(reranker=rr, rerank_model="fake", rerank_candidates=20)
+    p, _, v2 = _kb(client)
+    body = client.get(f"/api/v1/personas/{p['id']}/search",
+                      params={"q": "junior yazılımcılar için risk"}).json()
+    # the dense winner is the AI video, but the (fake) cross-encoder prefers the recipe
+    assert rr.calls == 1 and body["evidence_blocks"][0]["video_id"] == v2["id"]
+    assert body["candidates"][0]["rerank_score"] == 1.0
+
+
+def test_reranker_failure_falls_back_to_fused_order(make_client):
+    client = make_client(reranker=WordReranker("menemen", fail=True), rerank_model="fake")
+    p, v1, _ = _kb(client)
+    body = client.get(f"/api/v1/personas/{p['id']}/search",
+                      params={"q": "junior yazılımcılar için risk"}).json()
+    assert body["evidence_blocks"][0]["video_id"] == v1["id"]
+    assert body["rerank_error"] == "EMBEDDING_ERROR"
+    assert all(c["rerank_score"] is None for c in body["candidates"])
 
 
 def test_retrieval_is_isolated_per_persona(client):

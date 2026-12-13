@@ -1,0 +1,16 @@
+id: EvalVid0002
+title: Uzaktan çalışmaya neden ara verdim
+language: tr
+published: 2025-02-10
+captions: auto
+description: İki yıl önce tamamen uzaktan çalışmayı savunuyordum. Fikrim değişti, nedenlerini anlatıyorum.
+
+Selam arkadaşlar. Bu videoyu çekmek benim için biraz garip, çünkü iki yıl önce burada tamamen uzaktan çalışmanın benim için en iyi düzen olduğunu söylemiştim. Fikrim değişti ve bunu açıkça söylemek istiyorum. Artık haftada üç gün ofise gidiyorum ve hibrit çalışıyorum.
+
+Peki ne değişti? En büyük sebep ekibime katılan junior geliştiriciler oldu. Geçen yıl ekip liderliğine geçtim ve dört yeni junior arkadaşla çalışmaya başladım. Uzaktan mentorluk yapmaya çalıştım ama bir şeyler eksik kalıyordu. Ekranı paylaşarak anlatmak ile yan yana oturup birlikte hata ayıklamak aynı şey değil. Junior arkadaşlar uzaktayken soru sormaya çekiniyorlar, takıldıklarında saatlerce kendi başlarına uğraşıyorlar.
+
+İkinci sebep yalnızlığın zamanla birikmesi oldu. İlk yıllarda salı buluşmaları yetiyordu ama dördüncü yılda kendimi ekipten kopmuş hissetmeye başladım. Toplantılarda kameralar kapalı, herkes kendi işinde. Bir gün ekipteki birinin iki haftadır izinde olduğunu tesadüfen öğrendim. O an bir şeylerin yanlış gittiğini anladım.
+
+Ofiste geçirdiğim üç günü toplantılara ve birlikte çalışmaya ayırıyorum. Pazartesi ve cuma evden çalışıyorum ve o günleri derin odak gerektiren işler için saklıyorum. Yani uzaktan çalışmayı tamamen bırakmadım, sadece dengeyi değiştirdim.
+
+Şunu da eklemek istiyorum. Bu herkes için doğru cevap değil. Benim durumumda ekip liderliği işin doğasını değiştirdi. Tek başına kod yazan biri olsaydım muhtemelen hala tamamen evden çalışıyor olurdum. Önemli olan fikrini değiştirmekten korkmamak.

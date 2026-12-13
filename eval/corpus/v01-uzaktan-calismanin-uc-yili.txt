@@ -1,0 +1,16 @@
+id: EvalVid0001
+title: Uzaktan çalışmanın üç yılı: neler öğrendim
+language: tr
+published: 2023-03-14
+captions: manual
+description: Üç yıldır tamamen evden çalışıyorum. İyi yanları, zor yanları ve kendime koyduğum kurallar.
+
+Merhaba, ben Ece. Bugün biraz kişisel bir video çekmek istedim, çünkü tam üç yıldır tamamen uzaktan çalışıyorum ve bu sürede bana en çok sorulan soru şu oldu: pişman mısın? Kısa cevap hayır. Şu an için tamamen uzaktan çalışmak benim için en iyi düzen. Ama bu düzenin bazı bedelleri var, onları da dürüstçe anlatmak istiyorum.
+
+İlk yıl en büyük sorunum yalnızlıktı. Ofiste kahve makinesinin önünde yapılan o küçük sohbetlerin ne kadar önemli olduğunu ancak onları kaybedince anladım. Bazı haftalar akşama kadar kimseyle sesli konuşmadığımı fark ettim. Bunu çözmek için her salı bir arkadaşımla ortak çalışma alanında buluşmaya başladım. Aynı projede çalışmıyoruz, sadece yan yana oturuyoruz. Bu basit alışkanlık ruh halimi çok değiştirdi.
+
+İkinci büyük ders asenkron iletişim oldu. Ekibimiz üç farklı saat diliminde olduğu için her şeyi toplantıyla çözmeye çalışmak imkansızdı. Kuralımız şu: bir konu yazıyla anlatılabiliyorsa toplantı yapılmaz. Kararları ortak bir dokümana yazıyoruz ve herkes yirmi dört saat içinde yorum bırakıyor. Toplantı sayım haftada on ikiden dörde düştü.
+
+Üçüncü ders sınır koymakla ilgili. Evden çalışınca iş hiç bitmiyor gibi geliyor. Ben akşam altıda bilgisayarı kapatıp çalışma odasının kapısını kapatıyorum. Kulağa basit geliyor ama kapıyı kapatmak beynime iş bitti sinyalini veriyor. Telefonuma da iş uygulamalarının bildirimlerini akşam altıdan sonra sessize alan bir ayar koydum.
+
+Son olarak şunu söyleyeyim: uzaktan çalışma herkese uygun değil. Özellikle kariyerinin başındaki arkadaşlar için ofiste birinin yanında oturup öğrenmenin değeri çok büyük. Ama benim gibi deneyimli ve sessiz ortamda odaklanabilen biri için uzaktan çalışma verimliliğimi gerçekten artırdı. Bir sonraki videoda ev ofis düzenimi göstereceğim.

@@ -29,6 +29,7 @@ from .rag.chat import ChatService
 from .rag.classify import Classifier
 from .rag.embeddings import Embedder, build_embedder
 from .rag.indexing import IndexingService
+from .rag.rerank import Reranker, build_reranker
 from .rag.retrieval import Retriever
 from .rag.vector_index import VectorIndex
 
@@ -52,7 +53,8 @@ class Container:
 
 def build_container(settings: Settings, *, transcript_provider: TranscriptProvider | None = None,
                     http_client: httpx.Client | None = None, sleep=None,
-                    embedder: Embedder | None = None, llm: LLMClient | None = None) -> Container:
+                    embedder: Embedder | None = None, llm: LLMClient | None = None,
+                    reranker: Reranker | None = None) -> Container:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     engine = make_engine(settings.resolved_database_url)
     Base.metadata.create_all(engine)  # Alembic migrations replace this before PostgreSQL
@@ -70,7 +72,8 @@ def build_container(settings: Settings, *, transcript_provider: TranscriptProvid
     vectors = VectorIndex(embedder.name)
     indexer = IndexingService(settings, embedder, vectors)
     ingestion.indexer = indexer
-    retriever = Retriever(settings, embedder, vectors)
+    retriever = Retriever(settings, embedder, vectors,
+                          reranker if reranker is not None else build_reranker(settings))
 
     if llm is None:
         api_key = (settings.anthropic_api_key.get_secret_value()

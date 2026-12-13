@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -69,6 +70,13 @@ class Settings(BaseSettings):
     retrieval_candidates: int = 30   # per retriever (dense and keyword) before fusion
     retrieval_top_k: int = 6         # evidence blocks given to the LLM
     retrieval_max_per_video: int = 3
+    # Phase 5: dense-only beat hybrid on the eval set (context recall 0.857 → 0.944,
+    # cross-language 0.40 → 0.80); keyword fusion pushed other-language evidence out.
+    retrieval_mode: Literal["hybrid", "dense", "keyword"] = "dense"
+    keyword_weight: float = 1.0      # weight of the keyword list in rank fusion (dense = 1)
+    # Phase 5: cross-encoder reranking of the top N fused candidates; "" turns it off.
+    rerank_model: str = "BAAI/bge-reranker-v2-m3-int8"
+    rerank_candidates: int = 20
     context_token_budget: int = 3500
     history_turns: int = 4
     min_dense_similarity: float = 0.0  # 0 = gate disabled; calibrate per model in Phase 5

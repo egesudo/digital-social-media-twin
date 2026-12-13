@@ -1,0 +1,16 @@
+id: EvalVid0003
+title: My morning routine as a developer (no 5 am, I promise)
+language: en
+published: 2023-06-02
+captions: manual
+description: A realistic morning routine without waking up at 5 am. What I do before I open my laptop.
+
+Hi everyone, it's Ece. Every time I post a productivity video someone asks about my morning routine, so here it is. And let me say this right away: I do not wake up at 5 am. I tried it for two weeks and I was miserable. I wake up at 7:30 on weekdays, and that works much better for me.
+
+The most important rule is no phone for the first hour. My phone charges in the kitchen, not next to my bed, so the first thing I see in the morning is not email or notifications. I use a cheap analog alarm clock instead. This one change did more for my mornings than any app I ever installed.
+
+After I get up I drink a big glass of water and go for a twenty minute walk around the neighbourhood. No podcast, no music. This is when most of my ideas for the day show up. Sometimes I solve a bug from the day before just by walking and thinking about it.
+
+When I come back I take a notebook and write down three priorities for the day. Only three. If I write ten, I finish none of them and feel bad. The three priorities must be specific, like "finish the payment refactor" and not "work on payments".
+
+And here is the part that surprises people: I have my first coffee about ninety minutes after waking up, not immediately. I read that it helps avoid the afternoon crash, and for me it really did. I start actual coding around nine, and the first two hours are protected focus time with no meetings.

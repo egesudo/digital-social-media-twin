@@ -721,3 +721,94 @@ both sand and cream. Cobalt on black is only 2.3:1, so it is never used for text
 the language switch's active state is cream, and focus rings inside the top bar and subtitle boxes
 turn cream. Disabled primary buttons turn dune/umber instead of a faded cobalt. Fonts are unchanged
 (the request was about colour). axe-core: 0 violations on every screen, desktop and mobile.
+
+## 18. Phase 5: evaluation & optimization (2026-12-13)
+
+Decisions (asked and answered): a **synthetic channel** as the committed test set (plus a tool to
+build one from a real channel), and Claude-backed runs **here, capped at $5 in total**.
+
+**Test set** (`eval/`). A fictional bilingual creator: 16 transcripts (10 Turkish, 6 English; 6 in
+lowercase, unpunctuated auto-caption style) with deliberately overlapping themes (remote work ×3,
+sleep and coffee, juniors ×3) and one change of opinion over time (fully remote in 2023 → hybrid in
+2025). 51 gold questions: 26 factual, 5 cross-language (asked in one language, answered in a video in
+the other), 3 temporal, 3 multi-video, 3 follow-ups (with history and the expected standalone
+query), 1 false premise, 1 "won't recommend", 9 that must abstain. Gold evidence is a short
+**verbatim phrase**, not a hand-typed time: the loader finds it in the transcript and derives the
+time range, and a test fails if any phrase stops occurring exactly once. Transcript timing comes
+from a fixed speaking rate (2.3 words/s TR, 2.6 EN); exported real transcripts keep real timing
+(`[start+duration] text` lines).
+
+**Metrics** (`backend/app/evaluation/`). Retrieval (free, deterministic, runs the production
+`Retriever` on a temporary DB with real chunking and embeddings): hit@1, hit@3 and MRR of the first
+relevant chunk; **context recall** = share of gold spans that reach the evidence blocks Claude sees
+(the number that matters); video recall; precision of the blocks; context tokens. End-to-end (real
+`ChatService.ask`, Claude): answered-when-answerable, abstained-when-not (strict flag, and "nothing
+attributed to the creator"), must-mention facts, citations to an expected video and overlapping the
+gold timestamp, verbatim-quote rate, answer language, optional Haiku faithfulness judge per claim,
+cost/tokens/latency from `llm_calls`. Each wrong answer is attributed: **retrieval** (no relevant
+chunk among the candidates), **context** (found but not in the prompt) or **generation** (in the
+prompt, still wrong). Spending goes through a persistent ledger (`data/eval/spend.json`) that refuses
+a question when spent + 1.5 × the worst question so far would pass the cap.
+
+**What the measurements showed and what changed.**
+
+Retrieval on the 42 questions with gold evidence (`eval/reports/retrieval-eval-20261213.md`):
+
+| configuration | hit@1 | hit@3 | MRR | context recall | cross-language recall | tokens |
+|---|---|---|---|---|---|---|
+| before Phase 5: hybrid (dense + FTS, RRF) | 0.786 | 0.881 | 0.847 | 0.857 | 0.40 | 901 |
+| dense only | 0.762 | 0.952 | 0.865 | 0.944 | 0.80 | 828 |
+| **now: dense + reranker (top 20)** | **0.905** | **1.000** | **0.944** | **1.000** | **1.00** | 963 |
+| hybrid + reranker | 0.881 | 1.000 | 0.933 | 0.988 | 1.00 | 971 |
+| reranker over top 12 only | 0.905 | 1.000 | 0.944 | 0.988 | 1.00 | 941 |
+| MiniLM embedder + reranker | 0.905 | 1.000 | 0.944 | 0.988 | 1.00 | 957 |
+| MiniLM embedder, no reranker | 0.643 | 0.929 | 0.788 | 0.988 | 1.00 | 905 |
+| chunks 80 words / 45 s | 0.881 | 1.000 | 0.933 | 0.976 | 0.90 | 585 |
+| chunks 220 words / 120 s | 0.952 | 0.976 | 0.963 | 0.976 | 0.80 | 1345 |
+| top_k 4 | 0.905 | 1.000 | 0.944 | 1.000 | 1.00 | 649 |
+| top_k 8 | 0.905 | 1.000 | 0.944 | 1.000 | 1.00 | 1294 |
+
+By question type, the old default reached 0.40 (cross-language), 0.50 (multi-video) and 0.50
+(temporal) context recall; the new one reaches 1.00 in every type.
+
+1. *Keyword fusion hurt a bilingual channel.* Diagnosis per question: for the cross-language misses
+   the dense list had the right chunk at rank 1–2, and the FTS list (which can only match the
+   question's own language) added same-language chunks sharing common words; with equal RRF weight
+   they pushed the right chunk out of the top 6. Lowering the keyword weight to 0.25 did not fix it
+   (any bonus reorders close dense scores). Keyword search only moved already-included chunks from
+   rank 2 to 1. → `RETRIEVAL_MODE=dense` is the default; hybrid stays available.
+2. *Cross-encoder reranking* (`rag/rerank.py`, `BAAI/bge-reranker-v2-m3-int8`, fastembed, no new
+   dependency) over the top 20 candidates fixed the remaining misses, including the cross-language
+   question dense search ranked 7th. Cost: ~0.1 s CPU per candidate (≈2 s/question on the dev
+   container), 0.6 GB download. Top 12 is cheaper with one miss; 30 adds latency without gain.
+   A reranker error falls back to the fused order (`rerank_error` in the debug output). Evidence
+   blocks are now numbered in selection order (previously by RRF, which would have ignored the
+   reranker).
+3. *Kept:* 140-word chunks (220 words had the best hit@1 but lower recall and +40% tokens, and the
+   test videos are only ~250 words, so chunk-size results transfer poorly to 15-minute videos;
+   80 words lost recall). top_k 6: top_k 4 kept full recall here with a third fewer tokens, but that
+   saves ~$0.001 per question and real multi-video questions on a 500-video channel need the margin.
+   e5-large: with the reranker, MiniLM (0.22 GB instead of 2.24 GB) is within one question of it,
+   a measured option for disk-constrained machines (`EMBEDDING_MODEL=sentence-transformers/
+   paraphrase-multilingual-MiniLM-L12-v2`, empty prefixes, then reindex); without the reranker its
+   ranking is much worse (hit@1 0.643).
+4. *Evidence gate stays off.* Top dense scores of unanswerable questions (0.757–0.826) overlap those
+   of answerable ones (from 0.796): no threshold separates them safely, so abstaining remains Claude's
+   job, measured end to end. The gate would only have saved cost.
+
+**Limits, stated plainly.** 16 short videos and 42 scored questions: one question moves a metric by
+~2.4 points, and I wrote both the corpus and the questions, so the absolute numbers are optimistic.
+The value is relative (before/after, configuration A vs B) and as a regression check. Run the same
+evaluation on your own channel with `scripts/build_eval_set.py` (exports to the git-ignored `data/`,
+drafts questions with Haiku that you must review).
+
+**End-to-end status.** Not run yet: this development environment has no `ANTHROPIC_API_KEY`
+(an Anthropic key cannot be injected as a network secret here, and I do not substitute made-up
+numbers). The runner, scoring, budget ledger and failure attribution are covered by tests with a
+fake model. To run it (≈$0.05–0.08 per question with Opus 5.5 at medium effort, so ≈$3–4 for all 51;
+the $5 cap is enforced across runs): `scripts/run_eval.py e2e --limit 5` first, then the full set,
+optionally `--judge` (Haiku, < $0.01 extra). The report lands in `eval/reports/e2e-*.md`.
+
+**Also in this phase.** `scripts/check_channel.py` runs the real channel pipeline (link → list →
+transcripts → index → topic labels) on a throwaway DB and reports each step; the YouTube Data API key
+moved from the URL to the `X-Goog-Api-Key` header.

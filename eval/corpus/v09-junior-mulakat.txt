@@ -1,0 +1,18 @@
+id: EvalVid0009
+title: Junior geliştiricilere mülakat tavsiyeleri
+language: tr
+published: 2024-11-12
+captions: manual
+description: İşe alım tarafında yüzlerce mülakat yaptım. Junior adaylara en çok fark yaratan tavsiyelerim.
+
+Merhaba arkadaşlar. Son iki yılda işe alım tarafında oldukça fazla teknik mülakat yaptım ve junior adayların sık yaptığı hataları görmeye başladım. Bu videoda mülakatlarda gerçekten fark yaratan tavsiyelerimi paylaşacağım.
+
+Birincisi: düşündüğünüzü sesli söyleyin. Bir problemi sessizce beş dakika düşünüp sonra cevap yazmak yerine aklınızdan geçenleri anlatın. Biz mülakatçılar doğru cevaptan çok nasıl düşündüğünüzü görmek istiyoruz. Yanlış bir yola girseniz bile sesli düşünürseniz sizi doğru yöne yönlendirebiliriz.
+
+İkincisi: kodlamaya başlamadan önce soru sorun. Girdi boş olabilir mi, sayılar negatif olabilir mi, performans ne kadar önemli? Netleştirici soru sormak zayıflık değil, tam tersine kıdemli bir mühendis gibi davrandığınızı gösterir.
+
+Üçüncüsü portfolyo. On tane yarım kalmış proje yerine testleri yazılmış, düzgün bir README dosyası olan tek bir proje çok daha etkileyici. Ben aday değerlendirirken ilk baktığım şey testler oluyor.
+
+Dördüncüsü maaş görüşmesi. Önce piyasayı araştırın ve rakam sorulduğunda tek bir sayı yerine bir aralık verin. Aralığın alt sınırı kabul edebileceğiniz bir rakam olsun.
+
+Son olarak, reddedilmek kişisel değil. Ben de ilk işimi bulmadan önce yedi şirketten ret aldım. Her mülakattan sonra neyi daha iyi yapabileceğinizi not alın.

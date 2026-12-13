@@ -1,0 +1,18 @@
+id: EvalVid0010
+title: How I use AI tools when I code (and when I don't)
+language: en
+published: 2025-05-18
+captions: manual
+description: My honest workflow with AI coding assistants as a team lead, and the rules I gave my junior developers.
+
+Hi, Ece here. A lot of you asked how I use AI tools in my daily coding, especially now that I lead a team. So here is my honest workflow, including the things I do not let AI do.
+
+Where AI helps me most is writing tests and boilerplate. When I have a function and I need twenty test cases with edge cases, an AI assistant saves me a lot of time. Same for configuration files, data classes and simple scripts. I would say it saves me maybe an hour a day.
+
+Where I do not use it is architecture decisions. Choosing how services talk to each other, how we store data, what we build and what we buy. These decisions depend on our team, our history and our constraints, and I want to own them myself. I might ask an AI to list options, but the decision is mine.
+
+My most important rule is that I review every line before it goes into a pull request. If I cannot explain a line of code, it does not get committed. AI-generated code can look perfect and still have a subtle bug.
+
+My biggest worry is about juniors. I see junior developers who can produce working code quickly but cannot explain why it works. So in my team the rule for juniors is: write it yourself first, then compare with the AI. When you are learning, the struggle is the point.
+
+I am not against AI at all. I just think it makes good engineers faster and it can make learning engineers skip the fundamentals.

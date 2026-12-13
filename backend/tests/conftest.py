@@ -174,13 +174,13 @@ def fake_llm() -> FakeLLM:
 
 @pytest.fixture
 def make_client(tmp_path, fake_provider, mock_http, fake_llm):
-    def _make(**settings_overrides):
+    def _make(reranker=None, **settings_overrides):
         opts = {"data_dir": tmp_path, "start_worker": False, "fetch_delay_seconds": 0,
-                "youtube_api_key": None, **settings_overrides}
+                "youtube_api_key": None, "rerank_model": "", **settings_overrides}
         settings = Settings(_env_file=None, **opts)
         container = build_container(settings, transcript_provider=fake_provider,
                                     http_client=mock_http.client(), sleep=lambda s: None,
-                                    embedder=HashingEmbedder(), llm=fake_llm)
+                                    embedder=HashingEmbedder(), llm=fake_llm, reranker=reranker)
         app = create_app(settings, container)
         client = TestClient(app)
         client.container = container

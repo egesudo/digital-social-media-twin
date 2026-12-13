@@ -1,0 +1,18 @@
+id: EvalVid0016
+title: Kod incelemesi (code review) nasıl yapılır
+language: tr
+published: 2024-07-14
+captions: manual
+description: Ekibimizde uyguladığımız kod incelemesi kuralları: küçük PR'lar, soru şeklinde yorumlar ve hızlı geri dönüş.
+
+Merhaba arkadaşlar. Bugün kod incelemesi, yani code review hakkında konuşacağız. Ekibimizde geçen yıl kod incelemesi yüzünden ciddi gerginlikler yaşadık ve sonunda birkaç basit kural koyduk. Bu kurallar ekibin havasını gerçekten değiştirdi.
+
+Birinci kural: bir pull request dört yüz satırı geçmemeli. Bin satırlık bir değişikliği kimse gerçekten incelemiyor, sadece göz gezdirip onaylıyor. Büyük işleri küçük parçalara bölmek başta zahmetli geliyor ama inceleme kalitesi çok artıyor.
+
+İkinci kural: yorumları emir değil soru olarak yazın. Bunu değiştir demek yerine burada bir liste kullansak daha okunaklı olmaz mı diye sormak çok daha az savunmacı tepki yaratıyor. Kodu yazan kişi belki sizin görmediğiniz bir şeyi biliyordur.
+
+Üçüncü kural: önemsiz yorumları işaretleyin. Bir isimlendirme ya da boşluk tercihi gibi küçük bir şeyse yorumun başına nit yazıyoruz. Böylece kodu yazan kişi bunun engelleyici olmadığını biliyor ve isterse görmezden gelebiliyor.
+
+Dördüncü kural: yirmi dört saat içinde dönüş yapın. Bir pull request'in günlerce beklemesi hem motivasyonu düşürüyor hem de çakışmalara sebep oluyor. Ekipte herkes sabah ilk iş olarak bekleyen incelemelere bakıyor.
+
+Son olarak, küçük önerilerle onay vermekten çekinmeyin. Her küçük şey için değişiklik istemek yerine önerilerimle birlikte onaylıyorum diyebilirsiniz.

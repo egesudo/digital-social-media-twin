@@ -1,0 +1,18 @@
+id: EvalVid0006
+title: Yazılımcılar için kişisel finans: ilk beş adım
+language: tr
+published: 2024-04-15
+captions: manual
+description: Yatırım tavsiyesi değildir. Maaşımı nasıl yönettiğimi ve ilk adımları anlatıyorum.
+
+Merhaba, bugün biraz para konuşacağız. En baştan söyleyeyim: bu bir yatırım tavsiyesi değil, ben finans uzmanı değilim. Sadece bir yazılımcı olarak kendi paramı nasıl yönettiğimi anlatıyorum. Yorumlarda en çok istenen konulardan biri bu olduğu için çekmeye karar verdim.
+
+Birinci adım acil durum fonu. Altı aylık zorunlu giderlerimi karşılayacak parayı ayrı bir hesapta tutuyorum. Kira, faturalar, market. Bu para yatırım için değil, işimi kaybedersem ya da büyük bir sağlık masrafı çıkarsa kullanmak için. Bu fonu oluşturmadan başka hiçbir şeye yatırım yapmadım.
+
+İkinci adım otomatik birikim. Maaş yattığı gün gelirimin yüzde yirmisi otomatik olarak birikim hesabına geçiyor. Ay sonunda ne kalırsa onu biriktiririm dersem hiçbir şey kalmıyor, bunu yıllarca denedim. Önce kendine öde kuralı benim için en işe yarayan şey oldu.
+
+Üçüncü adım uzun vadeli yatırım. Ben tek tek hisse seçmeye çalışmıyorum. Düşük maliyetli endeks fonlarına her ay düzenli olarak küçük miktarlar yatırıyorum. Piyasanın ne zaman düşeceğini tahmin etmeye çalışmıyorum, çünkü bunu kimse güvenilir şekilde yapamıyor.
+
+Dördüncü adım riskli varlıklar için sınır koymak. Kripto paralara portföyümün yüzde beşinden fazlasını koymuyorum. Hangi kripto parayı aldığımı da söylemeyeceğim, çünkü insanların bunu tavsiye gibi algılamasını istemiyorum.
+
+Beşinci adım harcamaları takip etmek. Her ayın ilk pazar günü yarım saat oturup geçen ayın harcamalarına bakıyorum. Abonelikler en büyük sürpriz oldu, kullanmadığım üç uygulamaya para ödediğimi fark ettim.

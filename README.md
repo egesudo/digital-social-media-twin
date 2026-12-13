@@ -15,7 +15,7 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 | 3 | RAG + persona sohbet (Claude API), kaynak/zaman damgası, doğrulama | ✅ |
 | 4 | Arayüz (TR/EN): personalar, persona oluşturma, sohbet, kütüphane, profil | ✅ |
 | 4.5 | Arka plan ajanı: kanal linkiyle başla, günlük yeni video kontrolü, konu etiketleri + konuya göre sohbet | ✅ |
-| 5 | Değerlendirme & optimizasyon | ⏳ |
+| 5 | Değerlendirme & optimizasyon: test seti, ölçümler, ölçülen iyileştirmeler | ✅ |
 
 ## Kurulum (Windows / PowerShell)
 
@@ -63,8 +63,11 @@ sorgusuna çevirmek için çok ucuz **Haiku 5.5** kullanılır. Gerçek maliyet:
 .venv\Scripts\python scripts\prepare_models.py
 ```
 
-`intfloat/multilingual-e5-large` modelini (~2,2 GB, Türkçe + İngilizce) `data/models`
+`intfloat/multilingual-e5-large` gömme modelini (~2,2 GB, Türkçe + İngilizce) ve
+`BAAI/bge-reranker-v2-m3-int8` yeniden sıralama modelini (~0,6 GB) `data/models`
 klasörüne indirir ve test eder; internet ve disk durumuna göre birkaç dakika sürer.
+Yeniden sıralayıcı her soruda en iyi 20 adayı yeniden okur (işlemciye göre ~1–2 sn);
+yavaş bir bilgisayarda `.env` içinde `RERANK_MODEL=` (boş) ile kapatabilirsiniz.
 `--claude` eklerseniz Claude erişimini de tek, çok küçük bir istekle (< 0,001 $) dener.
 Diskiniz kısıtlıysa `.env` içinde daha küçük bir model seçebilirsiniz (bkz. `.env.example`);
 model değiştirince `POST /api/v1/personas/{id}/reindex` çalıştırın.
@@ -187,6 +190,48 @@ Kanal ve konular (Faz 4.5):
 
 Veriler `data/app.db` (SQLite) dosyasında tutulur; silmek her şeyi sıfırlar.
 
+## 4. Değerlendirme (Faz 5)
+
+`eval/` klasöründe hayali, iki dilli bir içerik üreticisinin 16 videoluk test kanalı ve 51
+altın soru var: olgusal, diller arası (Türkçe soru → İngilizce video ve tersi), zamanla değişen
+görüş, birden çok video, takip sorusu, yanlış öncül ve cevapsız kalması gereken 9 soru.
+
+```powershell
+# Arama kalitesi: ücretsiz, API anahtarı gerekmez (~1 dk; --grid ile tüm deneyler ~20 dk)
+.venv\Scripts\python scripts\run_eval.py retrieval
+.venv\Scripts\python scripts\run_eval.py retrieval --grid
+
+# Uçtan uca (Claude ile gerçek cevaplar): toplam harcama sınırı 5 $ (data/eval/spend.json)
+.venv\Scripts\python scripts\run_eval.py e2e --limit 5
+.venv\Scripts\python scripts\run_eval.py e2e --judge
+```
+
+Raporlar `eval/reports/` altına yazılır. Ölçülen sonuç ve yapılan değişiklikler:
+
+| Ayar (42 kanıtlı soru) | İlk sırada doğru | Kanıtın cevaba ulaşma oranı | Diller arası |
+|---|---|---|---|
+| Faz 5 öncesi: hibrit arama | 0,786 | 0,857 | 0,40 |
+| Yalnız anlamsal arama | 0,762 | 0,944 | 0,80 |
+| **Şimdi: anlamsal arama + yeniden sıralayıcı** | **0,905** | **1,000** | **1,00** |
+
+Anahtar kelime araması yalnızca sorunun dilindeki videoları bulabildiği için, Türkçe sorulan
+bir sorunun İngilizce videodaki cevabını bağlamdan itiyordu; bu yüzden varsayılan artık anlamsal
+arama (`RETRIEVAL_MODE=dense`). Set küçük (16 kısa video) ve soruları ben yazdım; mutlak sayılar
+iyimserdir, değeri karşılaştırmadadır. Claude ile uçtan uca ölçüm `ANTHROPIC_API_KEY` gerektirir
+ve henüz çalıştırılmadı. Ayrıntılar: `eval/reports/` ve `docs/ARCHITECTURE.md` §18.
+
+Kendi kanalınızla ölçmek için (önce kanalı uygulamaya ekleyip indirin):
+
+```powershell
+.venv\Scripts\python scripts\build_eval_set.py --list
+.venv\Scripts\python scripts\build_eval_set.py PERSONA_ID --name kanalim --draft 2
+.venv\Scripts\python scripts\run_eval.py --dataset data\eval\kanalim retrieval --grid
+```
+
+Taslak sorular Claude Haiku ile üretilir ve yalnızca kanıt cümlesi altyazıda birebir geçiyorsa
+tutulur; yine de her soruyu siz kontrol etmelisiniz. Gerçek altyazılar içerik üreticisine aittir:
+bu set `data/` altında kalır (git'e girmez).
+
 ## Proje yapısı
 
 ```
@@ -215,16 +260,22 @@ backend/app/
     embeddings.py      fastembed (multilingual-e5-large) + test için hashing modeli
     vector_index.py    persona başına kosinüs benzerliği araması (numpy)
     keyword_index.py   SQLite FTS5, Türkçe ekler için 5 harflik önek araması
-    retrieval.py       hibrit arama (RRF), filtreler, video çeşitliliği, kanıt blokları
+    retrieval.py       anlamsal arama (+ isteğe bağlı hibrit), filtreler, çeşitlilik, kanıt blokları
+    rerank.py          çapraz kodlayıcı ile yeniden sıralama (bge-reranker-v2-m3)
     prompts.py         persona sistem istemi + JSON cevap şeması
     validation.py      iddia/kaynak/alıntı doğrulaması (uydurma alıntıyı yakalar)
     chat.py            soru → yeniden yazım → arama → cevap → doğrulama → kayıt
   llm/                 Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
   api/                 REST uç noktaları + şemalar
-backend/tests/         240 test
+  evaluation/          Faz 5: test seti yükleyici, ölçümler, deneyler, bütçeli uçtan uca test
+  diagnostics.py       kanal linki uçtan uca kontrolü
+eval/                  sentetik iki dilli test kanalı (16 video) + 51 altın soru + raporlar
+backend/tests/         257 test
 scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
 scripts/check_channel.py    kanal linki → altyazı → dizin → konu etiketi, uçtan uca kontrol
-scripts/prepare_models.py   gömme modelini indirir, Claude erişimini dener
+scripts/prepare_models.py   gömme + yeniden sıralama modellerini indirir, Claude'u dener
+scripts/run_eval.py         değerlendirme: arama ölçümleri (ücretsiz) ve uçtan uca (bütçeli)
+scripts/build_eval_set.py   gerçek bir kanaldan değerlendirme seti çıkarır (data/eval/)
 ```
 
 ## Yasal not

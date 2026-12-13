@@ -1,7 +1,8 @@
-"""One-time setup: download the embedding model and check the Claude credentials.
+"""One-time setup: download the embedding + reranker models and check Claude credentials.
 
 Run this once after installing, before adding videos. Otherwise the first indexing run
-downloads the model (intfloat/multilingual-e5-large ≈ 2.2 GB) in the middle of an upload.
+downloads the models (multilingual-e5-large ≈ 2.2 GB, bge-reranker-v2-m3-int8 ≈ 0.6 GB)
+in the middle of an upload or the first question.
 
     .venv\\Scripts\\python scripts\\prepare_models.py
     .venv\\Scripts\\python scripts\\prepare_models.py --claude   (also sends ONE tiny request
@@ -22,6 +23,7 @@ from app.errors import AppError  # noqa: E402
 from app.llm.base import LLMRequest  # noqa: E402
 from app.llm.claude import ClaudeClient  # noqa: E402
 from app.rag.embeddings import build_embedder  # noqa: E402
+from app.rag.rerank import build_reranker  # noqa: E402
 
 
 def check_embeddings(settings) -> bool:
@@ -41,6 +43,24 @@ def check_embeddings(settings) -> bool:
           f"similarity relevant={sims[0]:.3f} vs unrelated={sims[1]:.3f}")
     if sims[0] <= sims[1]:
         print("  WARNING: the relevant passage did not score higher; check the model settings")
+    return True
+
+
+def check_reranker(settings) -> bool:
+    reranker = build_reranker(settings)
+    if reranker is None:
+        print("Reranker:          off (RERANK_MODEL is empty)")
+        return True
+    print(f"Reranker:          {reranker.name}")
+    t0 = time.perf_counter()
+    try:
+        s = reranker.scores("Yapay zeka hakkında ne düşünüyorsun?",
+                            ["Bence yapay zeka yazılımcıların işini bitirmeyecek.",
+                             "Bugün menemen tarifimi paylaşıyorum."])
+    except AppError as exc:
+        print(f"  FAILED [{exc.code.value}] {exc.message}")
+        return False
+    print(f"  OK in {time.perf_counter() - t0:.1f}s, relevant={s[0]:.2f} vs unrelated={s[1]:.2f}")
     return True
 
 
@@ -74,6 +94,7 @@ def main() -> int:
     args = ap.parse_args()
     settings = get_settings()
     ok = check_embeddings(settings)
+    ok = check_reranker(settings) and ok
     ok = check_claude(settings, args.claude) and ok
     return 0 if ok else 1
 
