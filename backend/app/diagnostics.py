@@ -99,8 +99,7 @@ def run_channel_check(c: Container, url: str, *, max_videos: int = 5,
         if not classify:
             report.classify_skipped = "turned off (--no-classify)"
         elif not c.classifier.enabled:
-            report.classify_skipped = ("ANTHROPIC_API_KEY is not set" if not c.llm.configured
-                                       else "CLASSIFY_ENABLED=false")
+            report.classify_skipped = "CLASSIFY_ENABLED=false"
         else:
             outcome = c.classifier.run_pending(db, limit=max_videos)
             report.classify_stopped = outcome.stopped

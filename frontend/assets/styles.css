@@ -611,3 +611,19 @@ a.ts:hover { border-color: var(--cobalt); background: var(--cobalt-mist); color:
   .step { padding-left: 0; padding-top: 56px; }
   .facts__row { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* answer engine choice (Phase 7) */
+.engine { display: grid; gap: 10px; }
+.engine__opt { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--cream); }
+.engine__opt:has(input:checked) { border-color: var(--cobalt); background: var(--cobalt-mist); }
+.engine__name { display: block; font-weight: 600; }
+.engine__hint { display: block; margin-top: 2px; }
+.engine__ollama, .engine__claude { display: grid; gap: 12px; padding-left: 16px; border-left: 2px solid var(--line); }
+.step__subtitle { font: 600 var(--t-m)/1.3 var(--font-ui); }
+
+/* free excerpt answers: the creator's words, then where and when they said them */
+.answer__mode { color: var(--umber); font-size: var(--t-xs); max-width: var(--measure); }
+.claim--excerpt { margin: 0; }
+.excerpt__source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: var(--t-xs); color: var(--umber); }
+.excerpt__title { color: var(--ink); font-weight: 600; }
+.vrow__summary--quote { font-style: italic; }

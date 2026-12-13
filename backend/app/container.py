@@ -24,6 +24,8 @@ from .ingestion.service import IngestionService
 from .ingestion.worker import IngestionWorker
 from .llm.base import LLMClient
 from .llm.claude import ClaudeClient
+from .llm.ollama import OllamaClient
+from .llm.router import LLMRouter
 from .rag import keyword_index
 from .rag.chat import ChatService
 from .rag.classify import Classifier
@@ -78,9 +80,13 @@ def build_container(settings: Settings, *, transcript_provider: TranscriptProvid
     if llm is None:
         api_key = (settings.anthropic_api_key.get_secret_value()
                    if settings.anthropic_api_key else None)
-        llm = ClaudeClient(api_key, timeout=settings.llm_timeout_seconds,
-                           max_retries=settings.llm_max_retries,
-                           enable_fallbacks=settings.llm_fallbacks)
+        claude = ClaudeClient(api_key, timeout=settings.llm_timeout_seconds,
+                              max_retries=settings.llm_max_retries,
+                              enable_fallbacks=settings.llm_fallbacks)
+        ollama = OllamaClient(settings.ollama_url, settings.ollama_model,
+                              timeout=settings.ollama_timeout_seconds,
+                              num_ctx=settings.ollama_num_ctx)
+        llm = LLMRouter(settings.llm_provider, claude, ollama)
     chat = ChatService(settings, retriever, llm)
 
     worker = IngestionWorker(sf, ingestion, settings, **({"sleep": sleep} if sleep else {}))

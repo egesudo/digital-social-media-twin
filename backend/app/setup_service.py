@@ -23,7 +23,9 @@ from .errors import AppError, ErrorCode
 from .ingestion.pipeline import process
 from .ingestion.urls import parse_youtube_url
 from .llm.base import LLMRequest
+from .llm.ollama import OllamaClient
 from .llm.recording import record_call
+from .llm.router import PROVIDERS
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +71,26 @@ class SetupService:
         self.c = c
         self.prep = ModelPrep()
 
+    @property
+    def _claude(self):
+        """The Claude client, whichever engine is active (tests may pass a bare fake)."""
+        return getattr(self.c.llm, "claude", self.c.llm)
+
+    def engine_status(self) -> dict:
+        llm = self.c.llm
+        active = getattr(llm, "active", "claude")
+        ollama = getattr(llm, "ollama", None)
+        out = {"provider": active, "free": active != "claude",
+               "ready": active == "none" or llm.configured, "ollama": None}
+        if ollama is not None:
+            try:
+                models, running = ollama.installed_models(), True
+            except AppError:
+                models, running = [], False
+            out["ollama"] = {"url": ollama.base_url, "model": ollama.model, "running": running,
+                             "models": models}
+        return out
+
     # ---- status ----------------------------------------------------------------------
     def _key_status(self, kind: str) -> dict:
         s = self.c.settings
@@ -78,9 +100,9 @@ class SetupService:
         source = None
         if value:
             source = "environment" if _in_os_environment(env_name) else "env_file"
-        elif kind == "anthropic" and self.c.llm.configured:
-            source = getattr(self.c.llm, "credential_source", None) or "sdk_profile"
-        return {"configured": bool(value) or (kind == "anthropic" and self.c.llm.configured),
+        elif kind == "anthropic" and self._claude.configured:
+            source = getattr(self._claude, "credential_source", None) or "sdk_profile"
+        return {"configured": bool(value) or (kind == "anthropic" and self._claude.configured),
                 "source": source, "hint": key_hint(value),
                 # an OS environment variable wins over .env at the next start
                 "environment_override": _in_os_environment(env_name)}
@@ -109,6 +131,7 @@ class SetupService:
                             "seconds": self.prep.seconds},
             },
             "storage": {"data_dir": str(s.data_dir), "free_gb": free_gb},
+            "engine": self.engine_status(),
             "worker_alive": self.c.worker.alive, "scheduler_alive": self.c.scheduler.alive,
             "transcript_languages": s.language_list,
         }
@@ -137,8 +160,8 @@ class SetupService:
         if "ANTHROPIC_API_KEY" in updates:
             key = updates["ANTHROPIC_API_KEY"]
             s.anthropic_api_key = SecretStr(key) if key else None
-            if hasattr(self.c.llm, "set_api_key"):
-                self.c.llm.set_api_key(key)
+            if hasattr(self._claude, "set_api_key"):
+                self._claude.set_api_key(key)
         if "YOUTUBE_API_KEY" in updates:
             key = updates["YOUTUBE_API_KEY"]
             s.youtube_api_key = SecretStr(key) if key else None
@@ -146,18 +169,64 @@ class SetupService:
         log.info("setup: stored %s in %s", ", ".join(sorted(updates)), s.env_path.name)
         return self.status()
 
+    # ---- answer engine -------------------------------------------------------------------
+    def save_engine(self, provider: str, ollama_model: str | None = None) -> dict:
+        """Choose who writes answers: none (free excerpts), ollama (free, local), claude (paid)."""
+        llm = self.c.llm
+        if not hasattr(llm, "select"):
+            raise AppError(ErrorCode.CONFLICT, "This server's model is fixed", http_status=409)
+        if provider not in PROVIDERS:
+            raise AppError(ErrorCode.VALIDATION_ERROR, f"Unknown answer engine '{provider}'",
+                           http_status=422, details={"allowed": list(PROVIDERS)})
+        updates: dict[str, str | None] = {"LLM_PROVIDER": provider}
+        if provider == "ollama":
+            model = (ollama_model or llm.ollama.model or "").strip()
+            if not model or not re.fullmatch(r"[\w.:/\-]{1,120}", model):
+                raise AppError(ErrorCode.VALIDATION_ERROR, "Choose an Ollama model",
+                               http_status=422, details={"field": "ollama_model"})
+            updates["OLLAMA_MODEL"] = model
+        if provider == "claude" and not llm.claude.configured:
+            raise AppError(ErrorCode.LLM_NOT_CONFIGURED, "Enter a Claude API key first",
+                           http_status=422, details={"field": "provider"})
+        try:
+            update_env_file(self.c.settings.env_path, updates)
+        except OSError as exc:
+            raise AppError(ErrorCode.INTERNAL, f"Could not write {self.c.settings.env_path}: "
+                           f"{exc.strerror or type(exc).__name__}", http_status=500) from exc
+        llm.select(provider)
+        self.c.settings.llm_provider = provider
+        if provider == "ollama":
+            llm.ollama.set_model(updates["OLLAMA_MODEL"])
+            self.c.settings.ollama_model = updates["OLLAMA_MODEL"]
+        log.info("setup: answer engine is now %s", provider)
+        return self.status()
+
     # ---- connection tests ----------------------------------------------------------------
-    def test_claude(self) -> dict:
-        model = self.c.settings.llm_fast_model
+    def _ping(self, client, model: str) -> dict:
         req = LLMRequest(purpose="healthcheck", model=model, system="Reply with ok=true.",
                          messages=[{"role": "user", "content": "ping"}], schema=PING_SCHEMA,
                          max_tokens=1000, effort="low", cache_system=False)
-        res = self.c.llm.complete_json(req)
+        res = client.complete_json(req)
         with self.c.session_factory() as db:
-            record_call(db, self.c.llm, None, "healthcheck", res, model)
+            record_call(db, client, None, "healthcheck", res, model)
             db.commit()
         return {"ok": bool(res.data.get("ok")), "model": res.model,
                 "latency_ms": res.latency_ms, "cost_usd": res.cost_usd}
+
+    def test_claude(self) -> dict:
+        """Costs a fraction of a cent: only on request, from the setup page."""
+        return self._ping(self._claude, self.c.settings.llm_fast_model)
+
+    def test_ollama(self, model: str | None = None) -> dict:
+        ollama = getattr(self.c.llm, "ollama", None)
+        if ollama is None:
+            raise AppError(ErrorCode.CONFLICT, "This server's model is fixed", http_status=409)
+        model = (model or ollama.model or "").strip()
+        if not model:
+            raise AppError(ErrorCode.VALIDATION_ERROR, "Choose an Ollama model", http_status=422,
+                           details={"field": "ollama_model"})
+        probe = OllamaClient(ollama.base_url, model, num_ctx=2048)
+        return self._ping(probe, model)
 
     def test_youtube(self, url: str | None = None) -> dict:
         api = self.c.ingestion.data_api

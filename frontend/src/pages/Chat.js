@@ -77,7 +77,7 @@ function Composer({ value, onChange, onSend, busy, disabled, children }) {
       <textarea id=${`${id}-q`} ref=${ref} class="composer__input" rows="1" value=${value}
         maxLength=${MAX_LEN} placeholder=${t('chat.placeholder')} disabled=${disabled}
         aria-describedby=${`${id}-hint`} onInput=${(e) => onChange(e.currentTarget.value)} onKeyDown=${onKeyDown}></textarea>
-      <button class="btn btn--primary composer__send" type="submit" disabled=${disabled || busy || !value.trim()}>
+      <button class="btn btn--primary composer__send" type="submit" aria-label=${t('chat.send')} disabled=${disabled || busy || !value.trim()}>
         <${Icon} name="send" /><span>${t('chat.send')}</span>
       </button>
       <p class="composer__hint" id=${`${id}-hint`}>${t('chat.keysHint')}</p>
@@ -175,7 +175,7 @@ export function Chat({ persona, cid }) {
 
   const { ready, working } = readiness(persona.stats);
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
-  const llmMissing = health && health.llm_key_configured === false;
+  const llmMissing = health && health.answer_engine_ready === false;
   const topics = topicList.data || [];
   const chooseTopic = (x) => {
     setTopic(x);
@@ -196,7 +196,8 @@ export function Chat({ persona, cid }) {
 
       <section class="chat__main" aria-label=${t('chat.aria', { name: persona.name })}>
         <p class="chat__disclaimer">${t('chat.disclaimer', { name: persona.name })}</p>
-        ${llmMissing && html`<${Notice} title=${t('err.LLM_NOT_CONFIGURED.title')}>${t('err.LLM_NOT_CONFIGURED.text')}<//>`}
+        ${llmMissing && html`<${Notice} title=${t('chat.engineMissingTitle')}
+          action=${html`<a class="btn btn--quiet btn--small" href=${href('/setup')}>${t('dash.setupAction')}</a>`}>${t('chat.engineMissingText')}<//>`}
         <${ErrorNotice} error=${loadError} />
 
         <div class="thread" aria-live="polite" aria-busy=${pending ? 'true' : 'false'}>

@@ -62,7 +62,8 @@ def message_out(db: Session, m: Message) -> s.MessageOut:
                                video_title=blocks[sid]["video_title"], url=blocks[sid]["url"],
                                start=blocks[sid]["start"], end=blocks[sid]["end"],
                                published_at=blocks[sid]["published_at"],
-                               excerpt=blocks[sid]["text"][:400])
+                               excerpt=blocks[sid]["text"][:400],
+                               language=blocks[sid].get("language"))
                    for sid in cited]
     out.followups = answer.get("followups", [])
     out.flags = answer.get("flags", {})

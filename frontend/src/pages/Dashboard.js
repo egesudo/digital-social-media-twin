@@ -24,13 +24,11 @@ function StatusLine({ stats }) {
   return html`<p class="prow__status">${t('dash.noVideos')}</p>`;
 }
 
-/** Shown until both keys are in: without them nothing on this page can work yet. */
+/** Shown until the (free) YouTube key is in: channel links need it. Nothing else is required. */
 function SetupBanner() {
   const { t, health } = useI18n();
-  if (!health || (health.llm_key_configured && health.youtube_api_key_configured)) return null;
-  const missing = [!health.llm_key_configured && 'Claude', !health.youtube_api_key_configured && 'YouTube']
-    .filter(Boolean).join(' + ');
-  return html`<${Notice} tone="info" title=${t('dash.setupTitle', { missing })}
+  if (!health || health.youtube_api_key_configured) return null;
+  return html`<${Notice} tone="info" title=${t('dash.setupTitle')}
     action=${html`<a class="btn btn--primary btn--small" href=${href('/setup')}>${t('dash.setupAction')}</a>`}>
     ${t('dash.setupText')}<//>`;
 }

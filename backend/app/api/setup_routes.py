@@ -85,6 +85,11 @@ class KeysIn(BaseModel):
     clear: list[str] = Field(default_factory=list, description='"anthropic" and/or "youtube"')
 
 
+class EngineIn(BaseModel):
+    provider: str = Field(description='"none" (free excerpts), "ollama" (free, local) or "claude"')
+    ollama_model: str | None = Field(default=None, max_length=120)
+
+
 class UrlIn(BaseModel):
     url: str | None = Field(default=None, max_length=500)
 
@@ -101,6 +106,16 @@ def save_keys(body: KeysIn, svc: S) -> dict:
         raise AppError(ErrorCode.VALIDATION_ERROR, "Unknown key name", http_status=422,
                        details={"clear": bad})
     return svc.save_keys(body.anthropic_api_key, body.youtube_api_key, body.clear)
+
+
+@router.post("/engine")
+def save_engine(body: EngineIn, svc: S) -> dict:
+    return svc.save_engine(body.provider, body.ollama_model)
+
+
+@router.post("/test/ollama")
+def test_ollama(body: EngineIn, svc: S) -> dict:
+    return svc.test_ollama(body.ollama_model)
 
 
 @router.post("/test/claude")

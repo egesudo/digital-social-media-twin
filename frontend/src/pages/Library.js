@@ -270,7 +270,9 @@ function VideoRow({ video, onOpen, onRetry, onRemove, onUpload, onTopic }) {
             : video.title}
         </p>
         ${meta && html`<p class="vrow__meta">${meta}</p>`}
-        ${video.summary && html`<p class="vrow__summary">${video.summary}</p>`}
+        ${video.summary && (video.classify_model === 'keywords'
+          ? html`<p class="vrow__summary vrow__summary--quote">“${video.summary}”</p>`
+          : html`<p class="vrow__summary">${video.summary}</p>`)}
         ${video.topics.length > 0 && html`
           <ul class="tags" aria-label=${t('topics.ofVideo')}>
             ${video.topics.slice(0, ROW_TOPICS).map((topic) => html`

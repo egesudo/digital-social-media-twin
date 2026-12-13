@@ -342,9 +342,12 @@ def test_chat_errors(make_client, fake_llm):
     # nothing half-written: a failed turn leaves no messages behind
     assert client.get(f"/api/v1/conversations/{conv['id']}").json()["message_count"] == 0
 
+    # no model enabled → free excerpt mode answers instead of failing
     fake_llm.configured = False
+    n = len(fake_llm.requests)
     r = _ask(client, conv["id"], "Yapay zeka?")
-    assert r.status_code == 503 and r.json()["error"]["code"] == "LLM_NOT_CONFIGURED"
+    assert r.status_code == 200, r.text
+    assert len(fake_llm.requests) == n
 
 
 def test_evidence_inspector_and_usage_stats(client, fake_llm):

@@ -109,9 +109,9 @@ def e2e_report(ds: Dataset, run: E2ERun, config: dict, title: str) -> str:
                   *_table(["cause", "count"], sorted(s["failures"].items())), ""]
     lines += ["## Per question", ""]
     lines += _table(
-        ["q", "type", "abstained", "claims d/i/g", "mention", "right video", "gold span",
+        ["q", "type", "abstained", "claims d/i/g/e", "mention", "right video", "gold span",
          "quotes ok", "cost $", "failure"],
-        [[c.qid, c.category, c.abstained, f"{c.direct}/{c.interpretation}/{c.general}",
+        [[c.qid, c.category, c.abstained, f"{c.direct}/{c.interpretation}/{c.general}/{c.excerpt}",
           c.mention, c.cited_right_video, c.cited_gold_span,
           f"{c.quotes_verified}/{c.quotes}", round(c.cost_usd, 4), c.failure or c.error or ""]
          for c in run.cases])

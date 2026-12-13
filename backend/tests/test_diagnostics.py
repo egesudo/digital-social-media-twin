@@ -64,9 +64,10 @@ def test_check_without_claude_key_still_proves_transcripts(make_client, mock_htt
 
     r = run_channel_check(c, URL)
 
-    assert r.classify_skipped == "ANTHROPIC_API_KEY is not set"
-    assert (r.fetched, r.labelled) == (1, 0) and r.ok
-    assert fake_llm.requests == []
+    # free keyword labels: every video labelled, no model call, no cost
+    assert r.classify_skipped is None
+    assert (r.fetched, r.labelled) == (1, 1) and r.ok
+    assert fake_llm.requests == [] and r.llm_cost_usd == 0
 
 
 def test_check_fails_clearly_when_every_transcript_is_blocked(make_client, mock_http,

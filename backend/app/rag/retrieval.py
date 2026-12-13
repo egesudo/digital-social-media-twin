@@ -72,6 +72,7 @@ class EvidenceBlock:
     text: str
     language: str
     score: float
+    rerank: float | None = None  # best cross-encoder score in the block (None: no reranker)
 
     @property
     def url(self) -> str | None:
@@ -83,7 +84,8 @@ class EvidenceBlock:
                 "youtube_video_id": self.youtube_video_id, "video_title": self.video_title,
                 "published_at": self.published_at.isoformat() if self.published_at else None,
                 "start": self.start, "end": self.end, "url": self.url, "text": self.text,
-                "language": self.language, "score": round(self.score, 5)}
+                "language": self.language, "score": round(self.score, 5),
+                "rerank": None if self.rerank is None else round(self.rerank, 4)}
 
 
 @dataclass
@@ -94,6 +96,11 @@ class RetrievalResult:
     evidence: list[EvidenceBlock] = field(default_factory=list)
     indexed_chunks: int = 0
     rerank_error: str | None = None
+
+    @property
+    def best_rerank(self) -> float | None:
+        scores = [c.rerank_score for c in self.candidates if c.rerank_score is not None]
+        return max(scores) if scores else None
 
     @property
     def best_dense(self) -> float:
@@ -259,5 +266,7 @@ def assemble_context(db: Session, selected: list[Candidate], token_budget: int
             video_id=video.id, youtube_video_id=video.youtube_video_id,
             video_title=video.title, published_at=video.published_at,
             start=first.start_s, end=max(c.chunk.end_s for c in group), text=body,
-            language=first.language_code, score=max(c.rrf for c in group)))
+            language=first.language_code, score=max(c.rrf for c in group),
+            rerank=max((c.rerank_score for c in group if c.rerank_score is not None),
+                       default=None)))
     return blocks

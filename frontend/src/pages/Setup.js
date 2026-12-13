@@ -8,12 +8,13 @@ import { ErrorNotice, Notice } from '../components/Notice.js';
 import { useToast } from '../components/Toast.js';
 
 /**
- * First-run setup, in the order it has to happen: Claude key, YouTube key, a real caption
- * fetch from this computer, the local search models. Keys go to the .env file on this
+ * First-run setup, free by default, in the order it has to happen: YouTube key, a real
+ * caption fetch from this computer, the local search models, then who writes answers
+ * (free excerpts, a free local model, or paid Claude). Keys go to the .env file on this
  * computer; the server never sends them back, only their last four characters.
  */
 
-function KeyStep({ kind, info, onChanged }) {
+function KeyStep({ kind, info, onChanged, nested = false }) {
   const { t } = useI18n();
   const toast = useToast();
   const id = useId();
@@ -50,8 +51,9 @@ function KeyStep({ kind, info, onChanged }) {
     setValue('');
     toast(t('setup.key.saved'));
     onChanged(status);
-    // a fresh key is only useful if it works: check it straight away
-    test();
+    // a fresh key is only useful if it works: check it straight away, but only when the
+    // check is free (a Claude check is a billed request, so it waits for a click)
+    if (kind === 'youtube') test();
   }
 
   async function test() {
@@ -66,9 +68,10 @@ function KeyStep({ kind, info, onChanged }) {
   }
 
   const source = info.source && t(`setup.source.${info.source}`);
-  return html`
-    <li class="step">
-      <h2 class="step__title">${t(`setup.${kind}.title`)}</h2>
+  const body = html`
+      ${nested
+        ? html`<h3 class="step__subtitle">${t(`setup.${kind}.title`)}</h3>`
+        : html`<h2 class="step__title">${t(`setup.${kind}.title`)}</h2>`}
       <p class="step__text">${t(`setup.${kind}.why`)}</p>
       <p class=${`step__state${info.configured ? ' step__state--ok' : ''}`}>
         ${info.configured
@@ -98,7 +101,7 @@ function KeyStep({ kind, info, onChanged }) {
       <div class="step__actions">
         <button class="btn btn--quiet btn--small" type="button" onClick=${test}
           disabled=${!!busy || !info.configured} aria-busy=${busy === 'test' ? 'true' : undefined}>
-          ${busy === 'test' ? t('setup.testing') : t('setup.test')}</button>
+          ${busy === 'test' ? t('setup.testing') : t(kind === 'claude' ? 'setup.testPaid' : 'setup.test')}</button>
         ${info.source === 'env_file' && html`
           <button class="btn btn--danger btn--small" type="button" onClick=${remove} disabled=${!!busy}>
             ${t('setup.key.remove')}</button>`}
@@ -108,7 +111,92 @@ function KeyStep({ kind, info, onChanged }) {
       ${result && html`<${Notice} tone="success" title=${t(`setup.${kind}.ok`)}>
         ${kind === 'claude'
           ? t('setup.claude.okText', { model: result.model, seconds: (result.latency_ms / 1000).toFixed(1) })
-          : t('setup.youtube.okText', { title: result.channel_title })}<//>`}
+          : t('setup.youtube.okText', { title: result.channel_title })}<//>`}`;
+  return nested ? html`<div class="engine__claude">${body}</div>` : html`<li class="step">${body}</li>`;
+}
+
+const ENGINES = ['none', 'ollama', 'claude'];
+
+function EngineStep({ s, onChanged }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const id = useId();
+  const engine = s.engine;
+  const ollama = engine.ollama || { models: [], running: false, model: '' };
+  const [choice, setChoice] = useState(engine.provider);
+  const [model, setModel] = useState(ollama.model || ollama.models[0] || '');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(null);
+  const [result, setResult] = useState(null);
+  const unchanged = choice === engine.provider && (choice !== 'ollama' || model === ollama.model);
+
+  async function run(what, fn) {
+    setBusy(what); setError(null); setResult(null);
+    try { return await fn(); } catch (err) { setError(err); return null; } finally { setBusy(''); }
+  }
+  async function save() {
+    const status = await run('save', () => api.saveEngine(choice, choice === 'ollama' ? model : undefined));
+    if (status) { toast(t('setup.engine.saved')); onChanged(status); }
+  }
+  async function test() {
+    const res = await run('test', () => api.testOllama(model));
+    if (res) setResult(res);
+  }
+
+  return html`
+    <li class="step">
+      <h2 class="step__title">${t('setup.engine.title')}</h2>
+      <p class="step__text">${t('setup.engine.why')}</p>
+      <p class=${`step__state${engine.ready ? ' step__state--ok' : ''}`}>
+        ${t('setup.engine.current', { name: t(`setup.engine.${engine.provider}.name`) })}
+        ${!engine.ready ? ` ${t('setup.engine.notReady')}` : ''}</p>
+      <fieldset class="fieldset engine">
+        <legend>${t('setup.engine.legend')}</legend>
+        ${ENGINES.map((e) => html`
+          <label class="check check--block engine__opt">
+            <input type="radio" name=${`${id}-engine`} value=${e} checked=${choice === e}
+              onChange=${() => { setChoice(e); setResult(null); setError(null); }}
+              aria-describedby=${`${id}-${e}-hint`} />
+            <span>
+              <span class="engine__name">${t(`setup.engine.${e}.name`)}</span>
+              <span class="field__hint engine__hint" id=${`${id}-${e}-hint`}>${t(`setup.engine.${e}.hint`)}</span>
+            </span>
+          </label>`)}
+      </fieldset>
+
+      ${choice === 'ollama' && html`
+        <div class="engine__ollama">
+          <p class=${`step__state${ollama.running ? ' step__state--ok' : ''}`}>
+            ${ollama.running ? t('setup.ollama.running', { n: ollama.models.length }) : t('setup.ollama.notRunning')}</p>
+          ${!ollama.running && html`<p class="field__hint">${t('setup.ollama.install')}</p>`}
+          <div class="field">
+            <label for=${`${id}-model`}>${t('setup.ollama.model')}</label>
+            ${ollama.models.length > 0
+              ? html`<select id=${`${id}-model`} class="input" value=${model}
+                  onChange=${(e) => setModel(e.currentTarget.value)}>
+                  ${ollama.models.map((m) => html`<option value=${m}>${m}</option>`)}</select>`
+              : html`<input id=${`${id}-model`} class="input" value=${model} placeholder="qwen2.5:7b"
+                  onInput=${(e) => setModel(e.currentTarget.value)} autoComplete="off" spellCheck=${false} />`}
+            <p class="field__hint">${t('setup.ollama.modelHint')}</p>
+          </div>
+          <div class="step__actions">
+            <button class="btn btn--quiet btn--small" type="button" onClick=${test}
+              disabled=${!!busy || !model || !ollama.running} aria-busy=${busy === 'test' ? 'true' : undefined}>
+              ${busy === 'test' ? t('setup.testing') : t('setup.test')}</button>
+          </div>
+        </div>`}
+
+      ${choice === 'claude' && html`<${KeyStep} kind="claude" info=${s.claude} onChanged=${onChanged} nested />`}
+
+      <div class="step__actions">
+        <button class="btn btn--primary btn--small" type="button" onClick=${save}
+          disabled=${!!busy || unchanged || (choice === 'ollama' && !model)}
+          aria-busy=${busy === 'save' ? 'true' : undefined}>
+          ${busy === 'save' ? t('setup.key.saving') : t('setup.engine.use')}</button>
+      </div>
+      <${ErrorNotice} error=${error} />
+      ${result && html`<${Notice} tone="success" title=${t('setup.ollama.ok')}>
+        ${t('setup.ollama.okText', { model: result.model, seconds: (result.latency_ms / 1000).toFixed(1) })}<//>`}
     </li>`;
 }
 
@@ -217,7 +305,10 @@ function SystemFacts({ s }) {
       <h2 class="section__title" id="setup-system">${t('setup.system.title')}</h2>
       <dl class="facts">
         <div class="facts__row"><dt>${t('setup.system.version')}</dt><dd>${s.version}</dd></div>
-        <div class="facts__row"><dt>${t('setup.system.answerModel')}</dt><dd class="facts__mono">${s.claude.answer_model}</dd></div>
+        <div class="facts__row"><dt>${t('setup.system.answerModel')}</dt><dd class="facts__mono">${
+          s.engine.provider === 'claude' ? s.claude.answer_model
+            : s.engine.provider === 'ollama' ? `ollama: ${(s.engine.ollama && s.engine.ollama.model) || '–'}`
+              : t('setup.engine.none.name')}</dd></div>
         <div class="facts__row"><dt>${t('setup.system.worker')}</dt><dd>${yes(s.worker_alive)}</dd></div>
         <div class="facts__row"><dt>${t('setup.system.scheduler')}</dt><dd>${yes(s.scheduler_alive)}</dd></div>
         <div class="facts__row"><dt>${t('setup.system.languages')}</dt><dd>${s.transcript_languages.join(', ')}</dd></div>
@@ -237,7 +328,7 @@ export function Setup() {
     if (next) { status.setData(next); return; }
     try { changed(await api.setupStatus()); } catch { /* the next tick retries */ }
   };
-  const ready = s && s.claude.configured && s.youtube.configured;
+  const ready = s && s.youtube.configured && s.engine.ready;
 
   return html`
     <section class="page page--narrow">
@@ -252,10 +343,10 @@ export function Setup() {
 
       ${s && html`
         <ol class="steps">
-          <${KeyStep} kind="claude" info=${s.claude} onChanged=${changed} />
           <${KeyStep} kind="youtube" info=${s.youtube} onChanged=${changed} />
           <${TranscriptStep} />
           <${ModelsStep} models=${s.models} onPoll=${poll} />
+          <${EngineStep} s=${s} onChanged=${changed} />
         </ol>
         ${ready && html`<p class="setup__done"><a class="btn btn--primary" href=${href('/')}>${t('setup.toPersonas')}</a></p>`}
         <${SystemFacts} s=${s} />`}

@@ -1,11 +1,11 @@
 """Persona chat: one question in, one validated, cited answer out.
 
     question
-     → (follow-up?) rewrite into a standalone search query   [fast model, cheap]
-     → hybrid retrieval within this persona only
-     → evidence gate: nothing relevant → abstain without calling the LLM (no cost)
-     → generation with structured output                      [answer model]
-     → deterministic validation (validation.py)
+     → (follow-up?) rewrite into a standalone search query   [model, or a free heuristic]
+     → retrieval + reranking within this persona only        [local, free]
+     → evidence gate: best reranker score too low → abstain without any model call
+     → answer:  excerpt mode (no model, free)  → verbatim passages (extractive.py)
+                local model / Claude           → structured output → validation.py
      → persist message, citations, LLM usage/cost, retrieval debug
 
 Everything is stored so the evidence inspector (and Phase 5 evaluation) can show exactly
@@ -26,8 +26,8 @@ from ..db.models import Citation, Conversation, LLMCall, Message, Persona, utcno
 from ..errors import AppError, ErrorCode
 from ..ingestion.language import TR_STOPWORDS
 from ..llm.base import LLMClient, LLMRequest, LLMResult
-from ..llm.claude import NOT_CONFIGURED_MSG
 from ..llm.recording import record_call
+from .extractive import extractive_answer, followup_query, gate_closed, recheck_followup
 from .prompts import (
     ANSWER_SCHEMA,
     REWRITE_SCHEMA,
@@ -65,6 +65,23 @@ class ChatTurn:
     assistant_message: Message
     answer: ValidatedAnswer
     retrieval: RetrievalResult
+
+
+def _local_answer_failed(exc: AppError) -> bool:
+    """A local model's own failure on this answer (too slow, cut off, malformed output), as
+    opposed to a setup problem (Ollama not running, model not pulled) the user must fix."""
+    return exc.code in (ErrorCode.LLM_TRUNCATED, ErrorCode.LLM_BAD_OUTPUT, ErrorCode.LLM_ERROR) \
+        or (exc.code == ErrorCode.LLM_UNAVAILABLE and exc.http_status == 504)
+
+
+def _excerpt_fallback(retrieval, settings, language: str, reason: str) -> ValidatedAnswer:
+    """Small local models often fail where Claude does not (measured with qwen2.5:1.5b: 6/10
+    set abstain=true while citing sources, 4/10 timed out or were cut off). Showing the
+    verbatim passages instead keeps the local engine never worse than the free excerpt mode."""
+    answer = extractive_answer(retrieval, settings, language)
+    answer.flags["model_fallback"] = 1
+    log.info("local model answer failed (%s); showing excerpts instead", reason)
+    return answer
 
 
 class ChatService:
@@ -110,24 +127,36 @@ class ChatService:
         if not question:
             raise AppError(ErrorCode.VALIDATION_ERROR, "Question is empty", http_status=422)
         persona = db.get(Persona, conversation.persona_id)
-        if not self.llm.configured:
-            raise AppError(ErrorCode.LLM_NOT_CONFIGURED, NOT_CONFIGURED_MSG, http_status=503)
+        use_model = self.llm.configured  # False → free excerpt mode
 
         history = self._history(conversation)
+        default_lang = guess_language(question, persona.language_list[0]
+                                      if persona.language_list else "en")
         calls: list[LLMCall] = []
-        search_query = self._rewrite(db, persona, history, question, calls)
-        retrieval = self.retriever.retrieve(db, persona.id, search_query, filters)
+        if use_model:
+            search_query = self._rewrite(db, persona, history, question, calls)
+            retrieval = self.retriever.retrieve(db, persona.id, search_query, filters)
+        else:
+            search_query = followup_query(history, question)
+            retrieval = self.retriever.retrieve(db, persona.id, search_query, filters,
+                                                top_k=self.settings.extractive_max_passages)
+            if search_query != question:
+                recheck_followup(self.retriever.reranker, question, retrieval, self.settings,
+                                 default_lang)
         if retrieval.indexed_chunks == 0:
             raise AppError(ErrorCode.NOT_INDEXED,
                            "This persona has no indexed videos yet; add and ingest videos first",
                            http_status=409)
 
-        default_lang = guess_language(question, persona.language_list[0]
-                                      if persona.language_list else "en")
         weak_dense = retrieval.best_dense < self.settings.min_dense_similarity
         no_keyword_hit = not any(c.keyword_rank for c in retrieval.candidates)
-        gate_closed = not retrieval.evidence or (weak_dense and no_keyword_hit)
-        if gate_closed:
+        closed = gate_closed(retrieval, self.settings, default_lang) or (weak_dense and no_keyword_hit)
+        if not use_model:
+            answer = extractive_answer(retrieval, self.settings, default_lang)
+            if closed and not answer.abstained:
+                answer.abstained, answer.claims = True, []
+                answer.flags["evidence_gate"] = 1
+        elif closed:
             answer = ValidatedAnswer(language=default_lang, abstained=True, claims=[],
                                      followups=[], flags={"evidence_gate": 1})
         else:
@@ -135,18 +164,26 @@ class ChatService:
             messages.append({"role": "user",
                              "content": build_turn_message(question, retrieval.evidence)})
             model = self.settings.llm_answer_model
+            local = getattr(self.llm, "active", None) == "ollama"
             try:
                 res = self.llm.complete_json(LLMRequest(
                     purpose="answer", model=model, system=build_system_prompt(persona),
                     messages=messages, schema=ANSWER_SCHEMA, max_tokens=16000,
                     effort=self.settings.llm_answer_effort, allow_fallback=True))
-            except AppError:
-                db.rollback()
-                raise
-            calls.append(self._record_call(db, persona.id, "answer", res, model))
-            answer = validate_answer(res.data, retrieval.evidence,
-                                     allow_general=persona.allow_general_knowledge,
-                                     default_language=default_lang)
+            except AppError as exc:
+                if not (local and _local_answer_failed(exc)):
+                    db.rollback()
+                    raise
+                calls.append(self._record_call(db, persona.id, "answer", None, model, "error"))
+                answer = _excerpt_fallback(retrieval, self.settings, default_lang, exc.code.value)
+            else:
+                calls.append(self._record_call(db, persona.id, "answer", res, model))
+                answer = validate_answer(res.data, retrieval.evidence,
+                                         allow_general=persona.allow_general_knowledge,
+                                         default_language=default_lang)
+                if local and answer.flags.get("sourced_claim_while_abstaining"):
+                    answer = _excerpt_fallback(retrieval, self.settings, default_lang,
+                                               "inconsistent")
 
         user_msg = Message(conversation_id=conversation.id, role="user", content=question)
         db.add(user_msg)

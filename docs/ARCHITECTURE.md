@@ -891,3 +891,160 @@ used to say "edit .env and restart" now point to the Setup page.
 - a real Claude call;
 - the model download from the Setup button on Windows;
 - `baslat.bat` itself, which can only run on Windows.
+
+## 20. Phase 7: free by default (2026-12-13)
+
+Decision (the user's): build the app so that using it costs nothing: no credits, no card, no paid
+API. Features may be given up for that. Claude stays available, but only as an explicit choice.
+
+**What cost money before.** Three things called Claude:
+
+- answering (Opus);
+- rewriting follow-ups (Haiku);
+- topic labels (Haiku).
+
+Everything else was already free and local: captions, multilingual-e5 embeddings, the
+bge-reranker, SQLite. The YouTube Data API key is free within its daily quota.
+
+**Answer engines** (`llm/router.py`, setting `LLM_PROVIDER`, switchable at runtime from Setup):
+
+| engine | cost | answers | follow-ups | topic labels |
+|---|---|---|---|---|
+| `none` (default) | 0 | 1–3 verbatim passages, `excerpt` claims | joined with previous question + re-check | TF-IDF keywords + verbatim excerpt |
+| `ollama` | 0 (local CPU/GPU) | the Phase 3 prompt, schema-constrained, same validation | model rewrite | model labels |
+| `claude` | paid | as before | as before | as before |
+
+`LLMRouter` is the single `llm` handle in the container. With `none`, `configured` is False and
+`complete_json` raises `LLM_NOT_CONFIGURED`. Nothing calls a model in that state: chat takes the
+excerpt path, the classifier takes the keyword path, and `run_eval.py --judge` exits. A key in `.env`
+spends nothing unless `claude` is selected. Setup refuses to select `claude` without a key, and the
+"test Claude" button is labelled paid and never runs by itself; only the YouTube key is auto-tested.
+
+**Excerpt mode** (`rag/extractive.py`). The reranker already reads every candidate against the
+question, so its score is used as the gate a model used to provide:
+
+- **Gate.** If the best cross-encoder score is below `MIN_RERANK_SCORE = -6.0`, the persona abstains.
+  This was calibrated on the 51 eval questions. The 9 must-abstain questions scored −10.5 … −5.1;
+  the 42 answerable ones scored −5.96 … +5.0. At −6.0, 42/42 are answered and 8/9 abstain. The leak
+  is a04 "Evli misin?" at −5.1. The dense-similarity gate from Phase 3 still applies as well.
+- **Cross-lingual bar.** The mobile browser check found a false abstention. "Almancayı nasıl
+  öğrendin?" against the English German-learning video scores −7.7, while the same question in
+  English scores +0.7. The cross-encoder is less confident across languages. Measured on 9 extra
+  probes:
+  - genuine Turkish questions answered by English videos score −7.7, −7.3 and −5.3;
+  - none of the 13 must-abstain questions (9 eval, 4 extra) had a best passage in the other
+    language: off-topic questions land on same-language small talk.
+
+  So a passage in a language other than the question's is judged against
+  `MIN_RERANK_SCORE_CROSS_LINGUAL = -8.5` instead. The risk is not measured: an off-topic question
+  whose best passage is in the other language would get the looser bar.
+- **Every engine.** The gate applies to every engine, not only `none`. A question the reranker
+  rejects never reaches Ollama (saving 10–60 s) or Claude (saving money).
+- **Passages.** The best block, plus blocks within `EXTRACTIVE_MARGIN = 4` of it, up to 3. Each one
+  becomes an `excerpt` claim whose text *is* the quote, so `quote_verified` holds by construction.
+- **Follow-ups.** Without a model there is no query rewrite. A question of at most 6 words, or one
+  starting with a follow-up word (peki, ya, and, what about…), is searched together with the previous
+  user question. The browser check showed the flaw in this: "Hangi siyasi partiyi destekliyorsun?"
+  after a remote-work question borrowed the remote-work evidence and was answered. Now every passage
+  found by a joined query is re-scored against the *bare* question and dropped below the gate
+  (`recheck_followup`). Measured: real follow-ups score −4.1 to +1.7 against their passage; unrelated
+  new questions score −11.0 (politics) and −10.6 (salary).
+- **UI.** A note says these are the creator's exact words, in the video's language. Each excerpt is
+  set like the other verbatim text (midnight block, `lang` from the source) with its timestamp,
+  title and date. The separate sources list is hidden because it would repeat them.
+
+**Free topic labels** (`rag/keywords.py`). The function is `keyword_topics(docs)`:
+
+- TF-IDF over one persona's indexed videos;
+- unigrams stemmed to 5 characters, because Turkish suffixes split "kahve/kahveyi/kahveyle";
+- bigrams that occur at least twice;
+- a TR/EN stopword list including spoken fillers;
+- up to 4 labels, skipping a term that overlaps an already chosen one;
+- each label shown in its most common surface form, with Turkish İ/I capitalisation.
+
+The "summary" is the 30-word window with the highest TF-IDF weight, quoted verbatim with "…"
+markers. A free summary is never a paraphrase, so nothing is attributed to the creator that they
+did not say. Labels are recomputed for the whole persona when new videos arrive, because IDF
+changes. Videos labelled by a model (`classify_model` other than `keywords`) are left alone.
+
+**Ollama** (`llm/ollama.py`). It uses only the documented REST API:
+
+- `POST /api/chat` with `format` set to the JSON schema, `stream: false`, `temperature 0`,
+  `num_ctx` and `num_predict`;
+- `GET /api/tags` for the installed models.
+
+`trust_env=False`, so a system proxy cannot capture the loopback call. Errors map to the existing
+codes:
+
+| condition | code |
+|---|---|
+| not running | `LLM_UNAVAILABLE` |
+| model not pulled (404) | `LLM_NOT_CONFIGURED` with the `ollama pull` hint |
+| `done_reason: length` | `LLM_TRUNCATED` |
+| non-JSON or non-object | `LLM_BAD_OUTPUT` |
+
+Cost is recorded as 0. The answer goes through the same deterministic validation, so a small
+model's invented quote is downgraded exactly like Claude's would be.
+
+**Measured** (eval/ set, `run_eval.py e2e --engine none`, report
+`eval/reports/e2e-eval-none-20261213.md`). The cost was $0, with 0 errors:
+
+| metric | value |
+|---|---|
+| answered when answerable | 1.00 |
+| abstained when not | 0.889 |
+| must-mention | 0.925 |
+| right video | 0.968 |
+| gold span | 0.952 |
+| quotes verified | 1.00 |
+| passed | 47/51 |
+| latency p50 / p95, CPU, 4 cores | 1.9 s / 2.2 s |
+
+The four failures are what was given up:
+
+- **q29, q30:** cross-lingual. The right passage was found, but it is in the other language, so a
+  keyword in the question's language is "missing".
+- **q34:** a change of opinion over time. Both videos are shown; nothing says which is current.
+- **a04:** the gate leak above.
+
+An intermediate run with the cross-lingual bar applied to *any* passage leaked a07: a weaker
+Turkish passage at −8 opened the gate for an English question whose best passage was at −6.5. The
+gate now looks only at the best passage, and its own language decides the bar.
+
+"Answer in the question's language" is reported as n/a in this mode.
+
+**Ollama in this container.** It was checked live with Ollama 0.40 and `qwen2.5:1.5b` (q4_k_m, from
+Hugging Face, because ollama.com is blocked here) on 4 CPU cores:
+
+- `installed_models`, ping, the missing-model and wrong-port errors, and the Setup screen all
+  behave as above;
+- a 12-question e2e subset on 4 CPU cores, before the excerpt fallback existed, was poor:
+  - 2/12 passed (the two gate abstentions);
+  - 6 answers set `abstain=true` while citing sources, which validation correctly turned into
+    abstentions;
+  - 4 timed out or were cut off;
+  - latency p50 52 s.
+
+  This is why a local model's failure on an answer now falls back to the excerpts (flag
+  `model_fallback`), so Ollama mode is never worse than the free default. Setup problems (Ollama not
+  running, model not pulled) are still reported as errors.
+
+The README therefore recommends at least a 7B model on a machine with 8 GB or more of RAM.
+
+**Checks run here:**
+
+- 307 tests (18 new, in `test_free_mode.py`), ruff clean. They cover:
+  - follow-up joining and the bare-question re-check;
+  - gate and passage choice;
+  - excerpt answers;
+  - free chat end to end, including the politics case;
+  - keyword labels being verbatim;
+  - the router never calling a model in `none`;
+  - the Ollama request shape and every error mapping, via an httpx MockTransport;
+  - engine switching through `.env`, including Claude refused without a key and nothing written;
+  - the free Ollama connection test;
+  - the fallback to excerpts on local-model failures, while Ollama-not-running is still reported.
+- Playwright + axe (WCAG 2.1 AA) on the dashboard, library, chat (an excerpt answer and an
+  abstention) and Setup with Ollama selected, plus chat at 390 px: no violations and no console
+  errors once the send button got an `aria-label`. Its text is hidden on phones; this was a
+  pre-existing issue found by this check.

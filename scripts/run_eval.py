@@ -2,12 +2,16 @@
 
     retrieval   free, no API keys: retrieval metrics for the production configuration,
                 or the whole experiment grid with --grid
-    e2e         real chat turns with Claude, under a hard spending cap that persists in
-                data/eval/spend.json (default cap $5 in total, across runs)
+    e2e         real chat turns through the whole pipeline. --engine picks who answers:
+                  none    free excerpt mode, no model (default)
+                  ollama  free local model (--ollama-model, Ollama must be running)
+                  claude  paid; under a hard spending cap that persists in
+                          data/eval/spend.json (default cap $5 in total, across runs)
 
     .venv\\Scripts\\python scripts\\run_eval.py retrieval --grid
-    .venv\\Scripts\\python scripts\\run_eval.py e2e --limit 5          (a cheap first look)
-    .venv\\Scripts\\python scripts\\run_eval.py e2e --judge --budget 5
+    .venv\\Scripts\\python scripts\\run_eval.py e2e                                (free)
+    .venv\\Scripts\\python scripts\\run_eval.py e2e --engine ollama --ollama-model qwen2.5:7b
+    .venv\\Scripts\\python scripts\\run_eval.py e2e --engine claude --limit 5 --budget 5
 
 Reports are written to eval/reports/. Use --dataset to evaluate another dataset folder
 (same layout: corpus/*.txt + questions.json), e.g. one exported with build_eval_set.py.
@@ -52,19 +56,32 @@ def cmd_retrieval(args, ds) -> int:
 
 
 def cmd_e2e(args, ds) -> int:
-    settings_probe = Settings()  # reads .env for ANTHROPIC_API_KEY like the app does
-    if not settings_probe.anthropic_api_key:
-        print("ANTHROPIC_API_KEY is not set (.env or environment); e2e needs Claude.")
+    paid = args.engine == "claude"
+    if paid:
+        settings_probe = Settings()  # reads .env for ANTHROPIC_API_KEY like the app does
+        if not settings_probe.anthropic_api_key:
+            print("ANTHROPIC_API_KEY is not set (.env or environment); --engine claude needs it.")
+            return 2
+    if args.judge and args.engine == "none":
+        print("--judge needs a model: use --engine ollama or --engine claude.")
         return 2
-    budget = Budget(ROOT / "data" / "eval" / "spend.json", args.budget)
-    print(f"Budget: ${budget.spent:.3f} of ${budget.cap:.2f} already spent; "
-          f"${budget.remaining:.3f} left.")
-    if budget.remaining <= 0:
-        return 1
+    if args.engine == "ollama" and not args.ollama_model:
+        print("--engine ollama needs --ollama-model (one you pulled with `ollama pull`).")
+        return 2
     only = set(args.only.split(",")) if args.only else None
     with tempfile.TemporaryDirectory(prefix="dst-e2e-") as tmp:
+        # free engines spend nothing: their runs don't touch the paid ledger
+        budget = Budget(ROOT / "data" / "eval" / "spend.json" if paid
+                        else Path(tmp, "free.json"), args.budget if paid else 1e9)
+        if paid:
+            print(f"Budget: ${budget.spent:.3f} of ${budget.cap:.2f} already spent; "
+                  f"${budget.remaining:.3f} left.")
+            if budget.remaining <= 0:
+                return 1
+        extra = {"ollama_model": args.ollama_model} if args.ollama_model else {}
         s = Settings(database_url=f"sqlite:///{Path(tmp, 'e2e.db').as_posix()}",
-                     start_worker=False, sync_enabled=False, classify_enabled=False)
+                     start_worker=False, sync_enabled=False, classify_enabled=False,
+                     llm_provider=args.engine, **extra)
         c = build_container(s)
         try:
             loaded = load_corpus(c, ds)
@@ -79,16 +96,19 @@ def cmd_e2e(args, ds) -> int:
         finally:
             c.engine.dispose()
     summary = summarize_e2e(run.cases)
-    stamp = f"{ds.name}-{date.today():%Y%m%d}"
-    config = {"retrieval_mode": s.retrieval_mode, "retrieval_top_k": s.retrieval_top_k}
+    stamp = f"{ds.name}-{args.engine}-{date.today():%Y%m%d}"
+    config = {"engine": args.engine, "model": run.model, "retrieval_mode": s.retrieval_mode,
+              "retrieval_top_k": s.retrieval_top_k, "min_rerank_score": s.min_rerank_score}
     (args.out / f"e2e-{stamp}.md").write_text(
         e2e_report(ds, run, config, f"End-to-end evaluation: {ds.name}"), encoding="utf-8")
     (args.out / f"e2e-{stamp}.json").write_text(json.dumps(
         {"summary": summary, "config": config, "stopped": run.stopped,
          "cases": cases_to_json(run.cases)}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
-    print(f"\nSpent ${run.spent_usd:.4f} this run; ${budget.spent:.4f} of ${budget.cap:.2f} "
-          f"in total. Report: eval/reports/e2e-{stamp}.md")
+    if paid:
+        print(f"\nSpent ${run.spent_usd:.4f} this run; ${budget.spent:.4f} of ${budget.cap:.2f} "
+              f"in total.")
+    print(f"Report: eval/reports/e2e-{stamp}.md")
     return 0 if not run.stopped else 1
 
 
@@ -101,11 +121,14 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("retrieval", help="free retrieval metrics")
     r.add_argument("--grid", action="store_true", help="run every experiment configuration")
-    e = sub.add_parser("e2e", help="end-to-end with Claude (costs money)")
+    e = sub.add_parser("e2e", help="end-to-end chat turns (free unless --engine claude)")
+    e.add_argument("--engine", choices=["none", "ollama", "claude"], default="none")
+    e.add_argument("--ollama-model", default=None)
     e.add_argument("--budget", type=float, default=5.0, help="total cap in USD across runs")
     e.add_argument("--limit", type=int, default=None, help="first N questions only")
     e.add_argument("--only", default=None, help="comma-separated question ids")
-    e.add_argument("--judge", action="store_true", help="add a Claude Haiku faithfulness judge")
+    e.add_argument("--judge", action="store_true",
+                   help="add a faithfulness judge (the chosen engine's model; not with none)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     ds = load_dataset(args.dataset)

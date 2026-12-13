@@ -50,7 +50,7 @@ def test_pick_port_skips_a_busy_port():
     (None, ""),
     ({"llm_key_configured": True, "youtube_api_key_configured": True}, ""),
     ({"llm_key_configured": True, "youtube_api_key_configured": False}, "#/setup"),
-    ({"llm_key_configured": False, "youtube_api_key_configured": True}, "#/setup"),
+    ({"llm_key_configured": False, "youtube_api_key_configured": True}, ""),  # Claude optional
 ])
 def test_start_url_sends_first_runs_to_setup(h, suffix):
     assert launch.start_url(8000, h) == "http://127.0.0.1:8000/" + suffix

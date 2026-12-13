@@ -4,6 +4,10 @@ Bir kişinin **yayınlanmış YouTube içeriklerinden** kaynak gösteren bir yap
 asistanı oluşturan platform. Taklit değil: her cevap video + zaman damgası kaynağıyla gelir,
 kanıt yoksa "bu konuda konuşmamışım" der.
 
+**Varsayılan kullanım tamamen ücretsizdir:** kredi, kart ya da ücretli API gerekmez.
+Yalnızca kanal linkleri için ücretsiz kotalı bir YouTube anahtarı gerekir. Ayrıntılar:
+[Ücretsiz kullanım](#ücretsiz-kullanım-faz-7).
+
 > Mimari ve kararlar: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
 ## Durum
@@ -17,6 +21,7 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 | 4.5 | Arka plan ajanı: kanal linkiyle başla, günlük yeni video kontrolü, konu etiketleri + konuya göre sohbet | ✅ |
 | 5 | Değerlendirme & optimizasyon: test seti, ölçümler, ölçülen iyileştirmeler | ✅ |
 | 6 | Kurulum: tek tıkla başlatma, anahtarları arayüzden girme, bağlantı testleri | ✅ (gerçek makinede doğrulama bekliyor) |
+| 7 | Ücretsiz mod: modelsiz alıntı cevapları, ücretsiz konu etiketleri, isteğe bağlı yerel model (Ollama); Claude yalnızca seçilirse | ✅ |
 
 ## Hızlı başlangıç (Windows, önerilen)
 
@@ -28,10 +33,12 @@ kanıt yoksa "bu konuda konuşmamışım" der.
    paketleri indirir (birkaç dakika); sonraki açılışlar birkaç saniyedir. Tarayıcı kendiliğinden
    açılır. Kapatmak için siyah pencerede `Ctrl+C` ya da pencereyi kapatın.
 4. İlk açılışta **Kurulum** sayfası gelir (sonra sağ üstteki *Kurulum* bağlantısı):
-   1. **Claude API anahtarı** → *Kaydet* (otomatik olarak denenir);
-   2. **YouTube Data API anahtarı** → *Kaydet*;
-   3. **Altyazı erişimi**: bir kanal linki verip *Altyazıyı al* (hiçbir şey kaydedilmez);
-   4. **Arama modelleri**: *İndir ve hazırla* (tek seferlik ~2,5 GB).
+   1. **YouTube Data API anahtarı** → *Kaydet* (ücretsiz; otomatik olarak denenir);
+   2. **Altyazı erişimi**: bir kanal linki verip *Altyazıyı al* (hiçbir şey kaydedilmez);
+   3. **Arama modelleri**: *İndir ve hazırla* (tek seferlik ~2,5 GB, ücretsiz);
+   4. **Cevap motoru**: varsayılan *Ücretsiz alıntı modu*. Hiçbir şey seçmeniz gerekmez.
+5. Ana sayfada **Yeni persona** → kanal linki. Videolar arka planda alınır, sonra sohbet
+   sekmesinden soru sorun.
 
 Anahtarlar yalnızca bu klasördeki `.env` dosyasına yazılır ve hemen devreye girer (yeniden
 başlatma gerekmez). Tarayıcıya geri gönderilmez; sayfada yalnızca son 4 karakter görünür.
@@ -50,18 +57,64 @@ bilgisayarınızda** yapılmalı. Her adımın sonucunu (✓/✗ ve hata mesajı
 | # | Adım | Beklenen |
 |---|---|---|
 | 1 | `baslat.bat` | Tarayıcı `#/setup` ile açılır |
-| 2 | Claude anahtarını kaydet | "Claude cevap verdi" + model adı |
+| 2 | Kurulum → Cevap motoru | "Şu an: Ücretsiz alıntı modu" (para harcayan hiçbir adım yok) |
 | 3 | YouTube anahtarını kaydet | "Anahtar çalışıyor" + deneme kanalının adı |
 | 4 | Altyazı erişimi: kendi seçtiğiniz kanal linki | Dil, satır sayısı, ilk 3 satır |
 | 5 | Arama modelleri: *İndir ve hazırla* | "Modeller … sn içinde hazırlandı" |
 | 6 | `.venv\Scripts\python scripts\check_channel.py "KANAL_LINKI" --max-videos 5` | Tüm adımlar ✓, çıkış kodu 0 |
-| 7 | Arayüzde *Yeni persona* → aynı kanal linki | Kütüphanede videolar "hazır" olur, konu etiketleri gelir |
-| 8 | 3–5 soru sorun (biri kanalın hiç değinmediği bir konu) | Kaynaklı cevaplar; değinilmeyen konuda "konuşmamışım" |
-| 9 | `.venv\Scripts\python scripts\build_eval_set.py PERSONA_ID --name kanalim --draft 2` ve `run_eval.py --dataset data\eval\kanalim retrieval` | Gerçek kanalda arama ölçümleri |
-| 10 | (isteğe bağlı) `run_eval.py --dataset data\eval\kanalim e2e --limit 10 --judge` | Uçtan uca puanlar; bütçe sınırı 5 $ |
+| 7 | Arayüzde *Yeni persona* → aynı kanal linki | Kütüphanede videolar "hazır" olur, anahtar kelime etiketleri + alıntı özet gelir |
+| 8 | 3–5 soru sorun (biri kanalın hiç değinmediği bir konu) | Videodan birebir alıntılar + zaman damgası; değinilmeyen konuda "konuşmamışım" |
+| 9 | `.venv\Scripts\python scripts\build_eval_set.py PERSONA_ID --name kanalim` (+ `--draft 2` yalnızca Ollama seçiliyse: ücretsiz taslak sorular), sonra `run_eval.py --dataset data\eval\kanalim retrieval` | Gerçek kanalda arama ölçümleri |
+| 10 | `run_eval.py --dataset data\eval\kanalim e2e` | Ücretsiz alıntı modunda uçtan uca puanlar (0 $) |
 
 Kanal altyazıları ve ölçüm dosyaları `data/` altında kalır (git'e girmez). Sonuçları
 paylaşırken altyazı metnini değil, yalnızca sayıları ve hata kodlarını paylaşın.
+
+## Ücretsiz kullanım (Faz 7)
+
+Cevabı kimin yazacağını **Kurulum → Cevap motoru** belirler (`.env`: `LLM_PROVIDER`):
+
+| Motor | Maliyet | Ne yapar | Gerekenler |
+|---|---|---|---|
+| **Ücretsiz alıntı modu** (varsayılan, `none`) | 0 | En uygun 1–3 pasajı **videodan birebir** gösterir, her biri tıklanabilir zaman damgasıyla. Kanıt yetersizse "konuşmamışım" der. | Hiçbir şey (internetsiz çalışır) |
+| **Yerel model** (`ollama`) | 0 | Pasajlardan akıcı, alıntı doğrulamalı cevap yazar; yorum (`interpretation`) da yapabilir. | [Ollama](https://ollama.com) kurulumu + `ollama pull qwen2.5:7b` (~4,7 GB), en az 8 GB RAM; cevap 10–60 sn |
+| **Claude** (`claude`) | Ücretli (önceden yüklenen kredi) | En iyi kalite | Console hesabı + kredi. **Yalnızca burada seçilirse** kullanılır; `.env`'de duran bir anahtar tek başına para harcatmaz. |
+
+Ücretsiz alıntı modunda, model yerine yerel yeniden sıralayıcı (cross-encoder) karar verir.
+En iyi pasajın puanı eşiğin (`MIN_RERANK_SCORE=-6`) altındaysa persona cevap vermez.
+Sorunun dilinden farklı dildeki pasajlar için eşik daha düşüktür (`-8,5`), çünkü sıralayıcı
+diller arası eşleşmeye daha düşük puan verir. Kısa
+takip soruları ("peki gençler için?") önceki soruyla birlikte aranır. Bulunan pasajlar,
+sorunun yalın hâline göre de eşiği geçmek zorundadır. Böylece "Hangi partiyi
+destekliyorsun?" gibi yeni bir konu, önceki konunun kanıtına yaslanamaz. Video konu
+etiketleri ücretsiz modda TF-IDF anahtar kelimeleridir, özet de videodan birebir bir
+alıntıdır (uydurma özet yok).
+
+**Ücretsiz modda vazgeçilenler** (Ollama ya da Claude seçilince geri gelir):
+
+- Cevap, alıntıların sentezi değil, alıntıların kendisidir. Uzun bir pasaj uzun görünür.
+- Alıntı **videonun dilindedir**: İngilizce videodan Türkçe soruya İngilizce alıntı gelir.
+- "Önceden şöyle düşünüyordum, sonra fikrim değişti" gibi zaman içindeki değişimi
+  yorumlayamaz; ilgili iki pasajı yan yana gösterir.
+- Önerilen takip soruları ve `interpretation` iddiaları yoktur.
+
+Ölçülen sonuçlar (eval/ test seti, 51 soru, 0 $, soru başına ~1,9 sn): cevaplanabilir
+soruların %100'ü cevaplandı, cevaplanmaması gerekenlerin 8/9'unda cevap verilmedi, doğru
+video %97, doğru pasaj %95, alıntı doğrulama %100. 51 sorudan 47'si geçti. Ayrıntılar ve kalan hatalar:
+[`eval/reports/e2e-eval-none-20261213.md`](eval/reports/e2e-eval-none-20261213.md),
+ARCHITECTURE §20.
+
+### Ücretsiz yerel model (Ollama, isteğe bağlı)
+
+1. [ollama.com/download](https://ollama.com/download) adresinden Windows yükleyicisini kurun
+   (arka planda çalışır, `127.0.0.1:11434`).
+2. Bir komut penceresinde: `ollama pull qwen2.5:7b` (Türkçe + İngilizce için iyi bir başlangıç;
+   zayıf bilgisayarda `qwen2.5:3b`).
+3. **Kurulum → Cevap motoru → Ücretsiz yerel model** → modeli seçin → *Bağlantıyı dene* →
+   *Bu motoru kullan*.
+
+Küçük modeller hızlıdır ama talimatlara daha az uyar. Uydurma alıntılar yine de
+doğrulamada yakalanır ve "yorum" olarak işaretlenir. Konu etiketleri de bu modelle yazılır.
 
 ## Elle kurulum (geliştiriciler)
 
@@ -76,7 +129,13 @@ py -m venv .venv
 copy .env.example .env
 ```
 
-### Claude API erişimi (sohbet için gerekli)
+### Claude API erişimi (isteğe bağlı, ücretli)
+
+Ücretsiz kullanımda bu bölümü atlayın. Claude yalnızca **Kurulum → Cevap motoru → Claude**
+seçildiğinde kullanılır. Kredi önceden yüklenir; otomatik yeniden yükleme siz açmadıkça
+kapalıdır. Kurulum sayfasındaki *Bağlantıyı dene (ücretli)* düğmesi dışında hiçbir şey
+kendiliğinden istek atmaz.
+
 
 **Önerilen: tarayıcıyla giriş** (anahtar oluşturmak gerekmez). Anthropic CLI (`ant`) gerekir.
 Windows'ta hazır yükleyicisi yok:
@@ -150,9 +209,10 @@ demektir (bir süre bekleyin / başka ağ deneyin).
 
 Uygulamanın kendi işlem hattını geçici bir veritabanında çalıştırır (gerçek `data/app.db`
 değişmez): kanalın en yeni videolarını listeler, altyazıları çeker, parçalayıp dizinler,
-sonra Claude Haiku 5.5 ile her videoya konu etiketi ve özet üretir. Her adım ✓/✗ ile
-raporlanır; çıkış kodu 0 ise kanal linki bu makinede baştan sona çalışıyor demektir.
-`YOUTUBE_API_KEY` gerekir; konu etiketleri için `ANTHROPIC_API_KEY` (5 video < 1 sent).
+sonra her videoya konu etiketi ve özet üretir (ücretsiz modda anahtar kelimeler ve videodan
+birebir bir alıntı; seçili motor Ollama/Claude ise o model). Her adım ✓/✗ ile raporlanır;
+çıkış kodu 0 ise kanal linki bu makinede baştan sona çalışıyor demektir. `YOUTUBE_API_KEY`
+gerekir.
 Etiketlemeyi atlamak için `--no-classify`.
 
 > Bulut sunucularından (veri merkezi IP'leri) YouTube altyazı isteklerini genelde
@@ -183,8 +243,9 @@ Tarayıcıda **http://127.0.0.1:8000** adresini açın. Arayüz Türkçe açıl�
 2. **Kütüphane**: altyazılar arka planda alınır; ilerleme çubuğu kaç videonun hazır
    olduğunu gösterir. **Kanallar** bölümünde kanal her gün yeni videolar için kendiliğinden
    kontrol edilir ("Her gün kontrol et" anahtarı); "Şimdi kontrol et" beklemeden bakar.
-   Hazır olan her videoya Claude Haiku 5.5 ile 1–5 **konu etiketi** ve tek cümlelik bir
-   **yapay zekâ özeti** eklenir (video başına ≈ 0,001 $); etikete tıklamak listeyi süzer. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
+   Hazır olan her videoya 1–4 **konu etiketi** ve bir **özet** eklenir: ücretsiz modda
+   anahtar kelimeler ve videodan birebir bir alıntı (tırnak içinde), Ollama/Claude seçiliyse
+   modelin yazdığı etiketler ve tek cümlelik özet. Etikete tıklamak listeyi süzer. Sorunlu videolarda nedeni ve ne yapılacağı yazar (tekrar dene /
    altyazı dosyası yükle). Satırdaki belge simgesi altyazıyı zaman damgalarıyla açar.
 3. **Sohbet**: her cümlenin solunda türü yazar. Düz siyah çizgi = *kendi sözü*; doğrulanmış
    alıntısı videodaki altyazı gibi siyah kutuda gösterilir. Kesikli siyah = *videolarından yorum*,
@@ -250,9 +311,12 @@ görüş, birden çok video, takip sorusu, yanlış öncül ve cevapsız kalmas�
 .venv\Scripts\python scripts\run_eval.py retrieval
 .venv\Scripts\python scripts\run_eval.py retrieval --grid
 
-# Uçtan uca (Claude ile gerçek cevaplar): toplam harcama sınırı 5 $ (data/eval/spend.json)
-.venv\Scripts\python scripts\run_eval.py e2e --limit 5
-.venv\Scripts\python scripts\run_eval.py e2e --judge
+# Uçtan uca, ücretsiz alıntı modu (varsayılan, 0 $, ~2 dk)
+.venv\Scripts\python scripts\run_eval.py e2e
+# Uçtan uca, yerel model (0 $, yavaş)
+.venv\Scripts\python scripts\run_eval.py e2e --engine ollama --ollama-model qwen2.5:7b
+# Uçtan uca, Claude (ÜCRETLİ, yalnızca açıkça seçilirse): toplam harcama sınırı 5 $ (data/eval/spend.json)
+.venv\Scripts\python scripts\run_eval.py e2e --engine claude --limit 5
 ```
 
 Raporlar `eval/reports/` altına yazılır. Ölçülen sonuç ve yapılan değişiklikler:
@@ -266,8 +330,9 @@ Raporlar `eval/reports/` altına yazılır. Ölçülen sonuç ve yapılan deği�
 Anahtar kelime araması yalnızca sorunun dilindeki videoları bulabildiği için, Türkçe sorulan
 bir sorunun İngilizce videodaki cevabını bağlamdan itiyordu; bu yüzden varsayılan artık anlamsal
 arama (`RETRIEVAL_MODE=dense`). Set küçük (16 kısa video) ve soruları ben yazdım; mutlak sayılar
-iyimserdir, değeri karşılaştırmadadır. Claude ile uçtan uca ölçüm `ANTHROPIC_API_KEY` gerektirir
-ve henüz çalıştırılmadı. Ayrıntılar: `eval/reports/` ve `docs/ARCHITECTURE.md` §18.
+iyimserdir, değeri karşılaştırmadadır. Ücretsiz alıntı modunun uçtan uca sonucu yukarıda
+([Ücretsiz kullanım](#ücretsiz-kullanım-faz-7)); Claude ile uçtan uca ölçüm ücretli olduğu için
+çalıştırılmadı. Ayrıntılar: `eval/reports/` ve `docs/ARCHITECTURE.md` §18.
 
 Kendi kanalınızla ölçmek için (önce kanalı uygulamaya ekleyip indirin):
 
@@ -277,8 +342,9 @@ Kendi kanalınızla ölçmek için (önce kanalı uygulamaya ekleyip indirin):
 .venv\Scripts\python scripts\run_eval.py --dataset data\eval\kanalim retrieval --grid
 ```
 
-Taslak sorular Claude Haiku ile üretilir ve yalnızca kanıt cümlesi altyazıda birebir geçiyorsa
-tutulur; yine de her soruyu siz kontrol etmelisiniz. Gerçek altyazılar içerik üreticisine aittir:
+`--draft` taslak soruları seçili cevap motoruyla yazar (Ollama: ücretsiz; Claude: ücretli;
+alıntı modunda kullanılamaz, `questions.json` elle yazılır). Taslaklar yalnızca kanıt cümlesi
+altyazıda birebir geçiyorsa tutulur; yine de her soruyu siz kontrol etmelisiniz. Gerçek altyazılar içerik üreticisine aittir:
 bu set `data/` altında kalır (git'e girmez).
 
 ## Proje yapısı
@@ -311,23 +377,26 @@ backend/app/
     keyword_index.py   SQLite FTS5, Türkçe ekler için 5 harflik önek araması
     retrieval.py       anlamsal arama (+ isteğe bağlı hibrit), filtreler, çeşitlilik, kanıt blokları
     rerank.py          çapraz kodlayıcı ile yeniden sıralama (bge-reranker-v2-m3)
+    extractive.py      ücretsiz alıntı modu: eşik kapısı, takip sorusu, birebir alıntı cevap
+    keywords.py        ücretsiz konu etiketleri (TF-IDF) + videodan birebir özet alıntı
     prompts.py         persona sistem istemi + JSON cevap şeması
     validation.py      iddia/kaynak/alıntı doğrulaması (uydurma alıntıyı yakalar)
     chat.py            soru → yeniden yazım → arama → cevap → doğrulama → kayıt
-  llm/                 Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
+  llm/                 router.py (none | ollama | claude), Ollama istemcisi (yerel, ücretsiz),
+                       Claude istemcisi (yapılandırılmış çıktı, önbellek, maliyet)
   api/                 REST uç noktaları + şemalar
   evaluation/          Faz 5: test seti yükleyici, ölçümler, deneyler, bütçeli uçtan uca test
   diagnostics.py       kanal linki uçtan uca kontrolü
   setup_service.py     Kurulum sayfası: anahtar durumu/kaydı, bağlantı testleri, model hazırlama
   env_file.py          .env dosyasını bozmadan güncelleme (atomik yazma)
 eval/                  sentetik iki dilli test kanalı (16 video) + 51 altın soru + raporlar
-backend/tests/         289 test
+backend/tests/         307 test
 baslat.bat                  Windows: çift tıkla başlat (ilk seferde kurar)
 scripts/launch.py           baslat.bat'ın işi: paketler, boş port, sunucu, tarayıcı
 scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
 scripts/check_channel.py    kanal linki → altyazı → dizin → konu etiketi, uçtan uca kontrol
 scripts/prepare_models.py   gömme + yeniden sıralama modellerini indirir, Claude'u dener
-scripts/run_eval.py         değerlendirme: arama ölçümleri (ücretsiz) ve uçtan uca (bütçeli)
+scripts/run_eval.py         değerlendirme: arama ölçümleri ve uçtan uca (ücretsiz; Claude yalnızca seçilirse, bütçeli)
 scripts/build_eval_set.py   gerçek bir kanaldan değerlendirme seti çıkarır (data/eval/)
 ```
 

@@ -299,13 +299,20 @@ def test_bad_output_gives_up_after_three_attempts(client, fake_llm):
     assert clf.run_pending(client.container.session_factory()).attempted == 0
 
 
-def test_classifier_off_without_llm_credentials(client, fake_llm):
+def test_without_a_model_labels_are_free_keywords(client, fake_llm):
     p = _persona(client)
-    _upload(client, p["id"], AI_TALK, V1, "Yapay zeka")
-    fake_llm.configured = False
-    assert client.container.classifier.enabled is False
-    assert client.container.scheduler.tick()["classified"] == 0
-    assert fake_llm.requests == []
+    v = _upload(client, p["id"], AI_TALK, V1, "Yapay zeka")
+    fake_llm.configured = False  # free mode: no model enabled
+    assert client.container.classifier.enabled is True
+    assert client.container.scheduler.tick()["classified"] == 1
+    assert fake_llm.requests == []  # no model call, no cost
+    video = client.get(f"/api/v1/videos/{v['id']}").json()
+    assert video["topics"] and video["summary"]
+    assert video["summary"].strip("…") in " ".join(AI_TALK)  # verbatim, nothing invented
+    # a later model labels only videos without labels; keyword labels stay until refreshed
+    with client.container.session_factory() as db:
+        from app.db.models import Video
+        assert db.get(Video, v["id"]).classify_model == "keywords"
 
 
 def test_scheduler_tick_labels_pending_videos(client, fake_llm):

@@ -4,7 +4,11 @@ Why: with hundreds of videos a persona needs a map. Labels power the Library's t
 and the chat's topic filter ("only answer from videos about X"). They are *navigation
 aids*, not evidence: answers still cite transcript excerpts, never these labels.
 
-- Model: the fast model (Claude Haiku 5.5 by default), structured JSON output.
+- Free mode (no model enabled, the default since Phase 7): TF-IDF keywords per video and
+  its most representative passage as the summary (rag/keywords.py). Labels are recomputed
+  for the whole persona whenever new videos arrive, because a word's rarity depends on
+  the creator's other videos.
+- Model mode: the fast model (Claude Haiku 5.5, or the local Ollama model), structured JSON.
 - Input: title, the start of the description and an evenly spaced transcript sample
   (whole transcript when short), capped at `classify_sample_chars`.
   ≈6k input tokens → about $0.0007 per video at list prices.
@@ -31,11 +35,13 @@ from ..errors import AppError, ErrorCode
 from ..ingestion.service import primary_transcript
 from ..llm.base import LLMClient, LLMRequest
 from ..llm.recording import record_call
+from .keywords import keyword_topics
 from .text import fold
 
 log = logging.getLogger(__name__)
 
 MAX_TOPICS = 5
+KEYWORD_MODEL = "keywords"  # classify_model of free, model-less labels
 MAX_LABEL_CHARS = 40
 MAX_SUMMARY_CHARS = 300
 MAX_ATTEMPTS = 3          # per video, for errors caused by that video's output
@@ -162,7 +168,11 @@ class Classifier:
 
     @property
     def enabled(self) -> bool:
-        return self.settings.classify_enabled and self.llm.configured
+        return self.settings.classify_enabled
+
+    @property
+    def uses_model(self) -> bool:
+        return self.llm.configured
 
     def build_messages(self, video: Video, language: str, existing: list[str]) -> list[dict]:
         t = primary_transcript(video)
@@ -222,6 +232,8 @@ class Classifier:
         out = ClassifyOutcome()
         if not self.enabled:
             return out
+        if not self.uses_model:
+            return self.run_keywords(db)
         for video in self.pending(db, limit or self.settings.classify_batch_size):
             out.attempted += 1
             try:
@@ -236,4 +248,39 @@ class Classifier:
         if out.attempted:
             log.info("classified %d/%d video(s)%s", out.classified, out.attempted,
                      f", stopped: {out.stopped}" if out.stopped else "")
+        return out
+
+
+    # ---- free mode -------------------------------------------------------------------------
+    def run_keywords(self, db: Session) -> ClassifyOutcome:
+        """Keyword labels for every persona that has unlabelled videos. Videos labelled by
+        a model keep their labels; keyword labels are refreshed across the persona."""
+        out = ClassifyOutcome()
+        persona_ids = {v.persona_id for v in self.pending(db, 10_000)}
+        for persona_id in persona_ids:
+            videos = list(db.scalars(select(Video).where(
+                Video.persona_id == persona_id, Video.status == VideoStatus.INDEXED)))
+            docs = {}
+            for v in videos:
+                t = primary_transcript(v)
+                if t and t.segments:
+                    docs[v.id] = " ".join(s.text for s in t.segments)
+            labels = keyword_topics(docs)
+            for v in videos:
+                if v.id not in labels or (v.classify_model or KEYWORD_MODEL) != KEYWORD_MODEL:
+                    continue
+                kw = labels[v.id]
+                is_new = v.classified_at is None
+                out.attempted += is_new
+                if not kw.topics:
+                    out.failed += is_new
+                    continue
+                v.topics_json = json.dumps(normalize_topics(kw.topics), ensure_ascii=False)
+                v.summary = kw.excerpt[:MAX_SUMMARY_CHARS] or None
+                v.classified_at, v.classify_model = utcnow(), KEYWORD_MODEL
+                out.classified += is_new
+            db.commit()
+        if out.attempted:
+            log.info("keyword labels for %d new video(s) in %d persona(s)", out.classified,
+                     len(persona_ids))
         return out

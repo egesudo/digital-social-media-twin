@@ -56,7 +56,24 @@ class Settings(BaseSettings):
     embedding_passage_prefix: str = "passage: "
     embedding_threads: int | None = None
 
-    # --- LLM (Phase 3) ---
+    # --- answer engine (Phase 7: free by default) ---
+    # none   = free excerpt mode: no language model; answers are verbatim transcript excerpts
+    # ollama = free local model (https://ollama.com) on this computer
+    # claude = paid Claude API; used only when chosen here, a key alone never spends money
+    llm_provider: Literal["none", "ollama", "claude"] = "none"
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = ""             # e.g. qwen2.5:7b; must be pulled with `ollama pull`
+    ollama_num_ctx: int = 8192         # Ollama's default window would cut off the rules
+    ollama_timeout_seconds: float = 300.0
+    # Abstention without a model: the top reranker score (bge-reranker-v2-m3) of the best
+    # candidate. On the 51-question eval set −6.0 kept all 42 answerable questions and
+    # stopped 8 of 9 unanswerable ones. Applies in every mode (it also saves model calls).
+    min_rerank_score: float = -6.0
+    min_rerank_score_cross_lingual: float = -8.5  # passage in the other language than the question
+    extractive_max_passages: int = 3
+    extractive_margin: float = 4.0     # show further passages only within this of the best
+
+    # --- Claude (Phase 3) ---
     llm_answer_model: str = "claude-opus-5-5"
     llm_answer_effort: str = "medium"  # low | medium | high | xhigh | max
     llm_fast_model: str = "claude-haiku-5-5"  # follow-up question rewriting

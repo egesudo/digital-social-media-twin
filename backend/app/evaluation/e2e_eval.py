@@ -89,6 +89,7 @@ class E2ECase:
     direct: int = 0
     interpretation: int = 0
     general: int = 0
+    excerpt: int = 0                        # free mode: verbatim passages
     quotes: int = 0
     quotes_verified: int = 0
     cited_blocks: int = 0
@@ -96,7 +97,7 @@ class E2ECase:
     cited_gold_span: float | None = None    # share of cited blocks overlapping a gold span
     mention: float | None = None            # share of must_mention groups satisfied
     forbidden: list[str] = field(default_factory=list)
-    language_ok: bool = True
+    language_ok: bool | None = True        # None: not applicable (excerpts keep the video's language)
     flags: dict = field(default_factory=dict)
     judge_supported: float | None = None
     cost_usd: float = 0.0
@@ -129,14 +130,14 @@ def score_turn(q: Question, turn, loaded: LoadedCorpus) -> E2ECase:
     key_of = loaded.key_by_db_id.get
     case = E2ECase(q.id, q.category, q.lang, q.expect_abstain,
                    answer=a.text, abstained=a.abstained, flags=dict(a.flags),
-                   language_ok=a.language == q.lang)
+                   language_ok=None if a.flags.get("extractive") else a.language == q.lang)
     for c in a.claims:
         case.claims += 1
         setattr(case, c.type, getattr(case, c.type) + 1)
         if c.quote:
             case.quotes += 1
             case.quotes_verified += int(c.quote_verified)
-    persona_claims = case.direct + case.interpretation
+    persona_claims = case.direct + case.interpretation + case.excerpt
 
     by_sid = {e.sid: e for e in turn.retrieval.evidence}
     cited = [by_sid[s] for s in {s for c in a.claims for s in c.source_ids} if s in by_sid]
@@ -234,8 +235,11 @@ def _turn_cost(db, message_id: str) -> tuple[float, int, int]:
 def run_e2e(c: Container, ds: Dataset, loaded: LoadedCorpus, budget: Budget, *,
             judge: bool = False, only: set[str] | None = None, limit: int | None = None,
             progress=None) -> E2ERun:
-    run = E2ERun(started=datetime.now(UTC).isoformat(timespec="seconds"),
-                 model=c.settings.llm_answer_model)
+    engine = getattr(c.llm, "active", "claude")
+    model = {"none": "excerpt mode (no model)",
+             "ollama": f"ollama:{getattr(getattr(c.llm, 'ollama', None), 'model', '')}"
+             }.get(engine, c.settings.llm_answer_model)
+    run = E2ERun(started=datetime.now(UTC).isoformat(timespec="seconds"), model=model)
     questions = [q for q in ds.questions if not only or q.id in only][:limit]
     worst, observed = DEFAULT_RESERVE_USD, 0.0
     for q in questions:

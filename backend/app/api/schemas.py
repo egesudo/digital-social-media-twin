@@ -119,8 +119,9 @@ class VideoOut(BaseModel):
     error_code: str | None
     error_detail: str | None
     updated_at: UtcDateTime
-    summary: str | None = None        # AI-generated (Phase 4.5)
+    summary: str | None = None        # model-written, or a verbatim excerpt (free mode)
     topics: list[str] = Field(default_factory=list)
+    classify_model: str | None = None  # "keywords" = free labels; summary is a quote
 
 
 class TopicOut(BaseModel):
@@ -176,6 +177,8 @@ class HealthOut(BaseModel):
     auto_sync: bool = False
     sync_interval_hours: float = 24.0
     topic_labels: bool = False
+    answer_engine: str = "none"        # none (free excerpts) | ollama (free, local) | claude
+    answer_engine_ready: bool = True
 
 
 # ---- Phase 3: chat -----------------------------------------------------------------
@@ -217,6 +220,7 @@ class SourceRef(BaseModel):
     end: float
     published_at: str | None = None
     excerpt: str = ""
+    language: str | None = None
 
 
 class ClaimOut(BaseModel):

@@ -1,14 +1,15 @@
 """End-to-end check: does a channel link produce transcripts AND topic labels on THIS machine?
 
 Runs the app's own pipeline (Data API listing → transcript fetch → chunks + embeddings →
-Claude Haiku topic labels) on a throwaway database, then prints what each step produced.
+topic labels) on a throwaway database, then prints what each step produced.
 Your real data/app.db is not touched; downloaded models in data/models are reused.
 
     .venv\\Scripts\\python scripts\\check_channel.py https://www.youtube.com/@handle
     .venv\\Scripts\\python scripts\\check_channel.py https://www.youtube.com/@handle --max-videos 3
 
-Needs YOUTUBE_API_KEY (channel listing) and, for topic labels, ANTHROPIC_API_KEY in .env.
-Labelling 5 videos with Claude Haiku 5.5 costs well under one US cent.
+Needs YOUTUBE_API_KEY (channel listing). Topic labels are free keywords by default
+(LLM_PROVIDER=none); with LLM_PROVIDER=ollama the local model labels them, and only with
+LLM_PROVIDER=claude does labelling cost money (5 videos with Haiku 5.5: well under one cent).
 Exit code 0 = every step worked, 1 = a step failed, 2 = bad arguments.
 """
 
@@ -93,7 +94,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("url", help="channel link, e.g. https://www.youtube.com/@handle")
     ap.add_argument("--max-videos", type=int, default=5, help="newest N videos (default 5)")
-    ap.add_argument("--no-classify", action="store_true", help="skip Claude topic labels")
+    ap.add_argument("--no-classify", action="store_true", help="skip topic labels")
     args = ap.parse_args()
     if not 1 <= args.max_videos <= 50:
         print("--max-videos must be between 1 and 50")

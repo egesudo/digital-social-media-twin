@@ -5,7 +5,8 @@
     .venv\\Scripts\\python scripts\\build_eval_set.py PERSONA_ID --name mychannel --draft 2
 
 Writes data/eval/<name>/corpus/*.txt (real caption timing) and, with --draft N, a
-questions.json with N Claude Haiku–drafted questions per video (up to --max-videos videos)
+questions.json with N model-drafted questions per video (the engine chosen on the Setup page;
+up to --max-videos videos)
 plus generic must-abstain questions. Drafts are only kept when their evidence phrase is
 found verbatim, but YOU must review them before trusting any number. Then:
 
@@ -44,7 +45,8 @@ def main() -> int:
     ap.add_argument("persona_id", nargs="?")
     ap.add_argument("--list", action="store_true", help="list personas and indexed videos")
     ap.add_argument("--name", default=None, help="dataset folder name under data/eval/")
-    ap.add_argument("--draft", type=int, default=0, help="Haiku-drafted questions per video")
+    ap.add_argument("--draft", type=int, default=0, help="model-drafted questions per video "
+                    "(uses the chosen engine: ollama is free, claude is paid)")
     ap.add_argument("--max-videos", type=int, default=20)
     args = ap.parse_args()
 
@@ -66,7 +68,9 @@ def main() -> int:
         print("No questions drafted (use --draft N); write questions.json by hand.")
         return 0
     if not c.llm.configured:
-        print("ANTHROPIC_API_KEY is not set; cannot draft questions.")
+        print("No model is enabled (LLM_PROVIDER=none), so questions cannot be drafted. "
+              "Choose the free local model (ollama) on the Setup page, or write "
+              "questions.json by hand.")
         return 2
 
     drafted, cost = [], 0.0

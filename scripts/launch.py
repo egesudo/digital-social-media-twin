@@ -5,7 +5,8 @@
    whenever the file changes (e.g. after `git pull`);
 3. starts the server on 127.0.0.1 only (not reachable from the network), on port 8000 or
    the next free one;
-4. opens the browser: the Setup page while a key is missing, otherwise the personas.
+4. opens the browser: the Setup page while the YouTube key is missing, otherwise the
+   personas.
 
 If the app is already running, it only opens the browser. Ctrl+C (or closing the window)
 stops the server.
@@ -90,7 +91,8 @@ def health(port: int, timeout: float = 1.5) -> dict | None:
 
 def start_url(port: int, h: dict | None) -> str:
     base = f"http://{HOST}:{port}/"
-    if h and not (h.get("llm_key_configured") and h.get("youtube_api_key_configured")):
+    # only the free YouTube key is required; the answer engine is free by default
+    if h and not h.get("youtube_api_key_configured"):
         return base + "#/setup"
     return base
 

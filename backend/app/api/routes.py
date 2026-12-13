@@ -58,12 +58,15 @@ def _persona_out(db: Session, p: Persona) -> s.PersonaOut:
 def health(c: C):
     return s.HealthOut(status="ok", version=__version__, worker_alive=c.worker.alive,
                        youtube_api_key_configured=c.ingestion.data_api.available,
-                       llm_key_configured=c.llm.configured,
+                       llm_key_configured=getattr(c.llm, "claude", c.llm).configured,
                        transcript_languages=c.settings.language_list,
                        embedding_model=c.embedder.name, answer_model=c.settings.llm_answer_model,
                        scheduler_alive=c.scheduler.alive, auto_sync=c.settings.sync_enabled,
                        sync_interval_hours=c.settings.sync_interval_hours,
-                       topic_labels=c.classifier.enabled)
+                       topic_labels=c.classifier.enabled,
+                       answer_engine=getattr(c.llm, "active", "claude"),
+                       answer_engine_ready=(getattr(c.llm, "active", "claude") == "none"
+                                            or c.llm.configured))
 
 
 # ---- personas ----------------------------------------------------------------------
