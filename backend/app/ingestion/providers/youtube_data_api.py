@@ -71,6 +71,9 @@ class YouTubeDataApiClient:
     def available(self) -> bool:
         return bool(self._key)
 
+    def set_key(self, api_key: str | None) -> None:
+        self._key = api_key or None
+
     # ---- low level ---------------------------------------------------------------
     def _get(self, resource: str, params: dict) -> dict:
         if not self._key:

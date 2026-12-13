@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     # --- storage ---
     data_dir: Path = PROJECT_ROOT / "data"
+    env_path: Path = PROJECT_ROOT / ".env"  # where the setup screen stores API keys
     database_url: str | None = None  # default: sqlite file inside data_dir
 
     # --- credentials (server-side only, never sent to the frontend) ---

@@ -16,8 +16,54 @@ kanıt yoksa "bu konuda konuşmamışım" der.
 | 4 | Arayüz (TR/EN): personalar, persona oluşturma, sohbet, kütüphane, profil | ✅ |
 | 4.5 | Arka plan ajanı: kanal linkiyle başla, günlük yeni video kontrolü, konu etiketleri + konuya göre sohbet | ✅ |
 | 5 | Değerlendirme & optimizasyon: test seti, ölçümler, ölçülen iyileştirmeler | ✅ |
+| 6 | Kurulum: tek tıkla başlatma, anahtarları arayüzden girme, bağlantı testleri | ✅ (gerçek makinede doğrulama bekliyor) |
 
-## Kurulum (Windows / PowerShell)
+## Hızlı başlangıç (Windows, önerilen)
+
+1. **Python 3.12 veya 3.13** kurun ([python.org](https://www.python.org/downloads/));
+   kurulumun ilk ekranında *"Add python.exe to PATH"* kutusunu işaretleyin.
+2. Projeyi indirin: `git clone https://github.com/<kullanici>/<repo>.git`
+   (ya da GitHub'da *Code → Download ZIP* ve zip'i bir klasöre açın).
+3. Klasördeki **`baslat.bat`** dosyasına çift tıklayın. İlk seferde sanal ortamı kurar ve
+   paketleri indirir (birkaç dakika); sonraki açılışlar birkaç saniyedir. Tarayıcı kendiliğinden
+   açılır. Kapatmak için siyah pencerede `Ctrl+C` ya da pencereyi kapatın.
+4. İlk açılışta **Kurulum** sayfası gelir (sonra sağ üstteki *Kurulum* bağlantısı):
+   1. **Claude API anahtarı** → *Kaydet* (otomatik olarak denenir);
+   2. **YouTube Data API anahtarı** → *Kaydet*;
+   3. **Altyazı erişimi**: bir kanal linki verip *Altyazıyı al* (hiçbir şey kaydedilmez);
+   4. **Arama modelleri**: *İndir ve hazırla* (tek seferlik ~2,5 GB).
+
+Anahtarlar yalnızca bu klasördeki `.env` dosyasına yazılır ve hemen devreye girer (yeniden
+başlatma gerekmez). Tarayıcıya geri gönderilmez; sayfada yalnızca son 4 karakter görünür.
+Kurulum uç noktaları yalnızca **bu bilgisayardan** gelen isteklere cevap verir: ağdaki başka
+bir cihaz, başka bir web sitesi (CSRF) ya da alan adını 127.0.0.1'e yönlendiren bir site
+(DNS rebinding) anahtar okuyamaz veya yazamaz. `baslat.bat` sunucuyu yalnızca `127.0.0.1`
+üzerinde açar; 8000 portu doluysa sıradaki boş portu kullanır, uygulama zaten açıksa ikinci
+kopyayı başlatmaz.
+
+### Gerçek makinede doğrulama (Faz 6 kontrol listesi)
+
+Bu proje bulut ortamında geliştirildi; YouTube veri merkezi IP'lerinden altyazı isteklerini
+engellediği ve oradaki ortamda API anahtarı olmadığı için aşağıdakiler **sizin
+bilgisayarınızda** yapılmalı. Her adımın sonucunu (✓/✗ ve hata mesajı) not edin:
+
+| # | Adım | Beklenen |
+|---|---|---|
+| 1 | `baslat.bat` | Tarayıcı `#/setup` ile açılır |
+| 2 | Claude anahtarını kaydet | "Claude cevap verdi" + model adı |
+| 3 | YouTube anahtarını kaydet | "Anahtar çalışıyor" + deneme kanalının adı |
+| 4 | Altyazı erişimi: kendi seçtiğiniz kanal linki | Dil, satır sayısı, ilk 3 satır |
+| 5 | Arama modelleri: *İndir ve hazırla* | "Modeller … sn içinde hazırlandı" |
+| 6 | `.venv\Scripts\python scripts\check_channel.py "KANAL_LINKI" --max-videos 5` | Tüm adımlar ✓, çıkış kodu 0 |
+| 7 | Arayüzde *Yeni persona* → aynı kanal linki | Kütüphanede videolar "hazır" olur, konu etiketleri gelir |
+| 8 | 3–5 soru sorun (biri kanalın hiç değinmediği bir konu) | Kaynaklı cevaplar; değinilmeyen konuda "konuşmamışım" |
+| 9 | `.venv\Scripts\python scripts\build_eval_set.py PERSONA_ID --name kanalim --draft 2` ve `run_eval.py --dataset data\eval\kanalim retrieval` | Gerçek kanalda arama ölçümleri |
+| 10 | (isteğe bağlı) `run_eval.py --dataset data\eval\kanalim e2e --limit 10 --judge` | Uçtan uca puanlar; bütçe sınırı 5 $ |
+
+Kanal altyazıları ve ölçüm dosyaları `data/` altında kalır (git'e girmez). Sonuçları
+paylaşırken altyazı metnini değil, yalnızca sayıları ve hata kodlarını paylaşın.
+
+## Elle kurulum (geliştiriciler)
 
 Gerekenler: **Python 3.12 veya 3.13** ([python.org](https://www.python.org/downloads/),
 kurulumda *"Add python.exe to PATH"* işaretli) ve **Git**.
@@ -45,8 +91,9 @@ ant auth login
 Açılan sekmede Console hesabınızla (claude.ai hesabından ayrıdır, ayrı faturalanır) onaylayın.
 
 **Alternatif: API anahtarı.** [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys)
-→ anahtar oluşturun ve `.env` içine `ANTHROPIC_API_KEY=...` yazın. Anahtar yalnızca sunucuda
-kalır, tarayıcıya hiç gönderilmez. İkisinden birini yaptıktan sonra sunucuyu yeniden başlatın.
+→ anahtar oluşturun ve **Kurulum** sayfasından girin (ya da `.env` içine `ANTHROPIC_API_KEY=...`
+yazıp sunucuyu yeniden başlatın). Anahtar yalnızca sunucuda kalır, tarayıcıya hiç gönderilmez.
+`ant auth login` yaptıysanız sunucuyu bir kez yeniden başlatın.
 
 > Claude Code kullanıyorsanız: Claude Code kendi `/login` oturumunun süresinin dolduğunu
 > söylerse önce `/login` yapın; aksi halde `ant auth login` ile girdiğiniz Console hesabına
@@ -74,7 +121,7 @@ model değiştirince `POST /api/v1/personas/{id}/reindex` çalıştırın.
 
 ### YouTube Data API (isteğe bağlı)
 
-`.env` dosyasını Not Defteri ile açıp `YOUTUBE_API_KEY` girin. Anahtar
+**Kurulum** sayfasından girin (ya da `.env` dosyasında `YOUTUBE_API_KEY`). Anahtar
 olmadan tekil video linkleri çalışır; **kanal** linkleri için anahtar gerekir
 (Google Cloud Console → *YouTube Data API v3*'ü etkinleştir → *Credentials* → *API key*;
 günlük 10.000 birim ücretsiz kota, 50 videoluk sayfa = 1 birim). Günlük otomatik kontrol,
@@ -125,6 +172,8 @@ deterministik bir test modeli kullanılır).
 ```powershell
 .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload
 ```
+
+(Ya da `baslat.bat`: aynı sunucuyu `--reload` olmadan başlatır ve tarayıcıyı açar.)
 
 Tarayıcıda **http://127.0.0.1:8000** adresini açın. Arayüz Türkçe açılır; sağ üstten
 İngilizceye geçebilirsiniz.
@@ -269,8 +318,12 @@ backend/app/
   api/                 REST uç noktaları + şemalar
   evaluation/          Faz 5: test seti yükleyici, ölçümler, deneyler, bütçeli uçtan uca test
   diagnostics.py       kanal linki uçtan uca kontrolü
+  setup_service.py     Kurulum sayfası: anahtar durumu/kaydı, bağlantı testleri, model hazırlama
+  env_file.py          .env dosyasını bozmadan güncelleme (atomik yazma)
 eval/                  sentetik iki dilli test kanalı (16 video) + 51 altın soru + raporlar
-backend/tests/         257 test
+backend/tests/         289 test
+baslat.bat                  Windows: çift tıkla başlat (ilk seferde kurar)
+scripts/launch.py           baslat.bat'ın işi: paketler, boş port, sunucu, tarayıcı
 scripts/check_youtube.py    makinenizde canlı altyazı çekme testi
 scripts/check_channel.py    kanal linki → altyazı → dizin → konu etiketi, uçtan uca kontrol
 scripts/prepare_models.py   gömme + yeniden sıralama modellerini indirir, Claude'u dener

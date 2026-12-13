@@ -5,7 +5,7 @@ import { href } from '../lib/router.js';
 import { initials } from '../lib/format.js';
 import { useAsync } from '../lib/useAsync.js';
 import { EmptyState } from '../components/EmptyState.js';
-import { ErrorNotice } from '../components/Notice.js';
+import { ErrorNotice, Notice } from '../components/Notice.js';
 import { Icon } from '../components/Icon.js';
 
 export function readiness(stats) {
@@ -24,6 +24,17 @@ function StatusLine({ stats }) {
   return html`<p class="prow__status">${t('dash.noVideos')}</p>`;
 }
 
+/** Shown until both keys are in: without them nothing on this page can work yet. */
+function SetupBanner() {
+  const { t, health } = useI18n();
+  if (!health || (health.llm_key_configured && health.youtube_api_key_configured)) return null;
+  const missing = [!health.llm_key_configured && 'Claude', !health.youtube_api_key_configured && 'YouTube']
+    .filter(Boolean).join(' + ');
+  return html`<${Notice} tone="info" title=${t('dash.setupTitle', { missing })}
+    action=${html`<a class="btn btn--primary btn--small" href=${href('/setup')}>${t('dash.setupAction')}</a>`}>
+    ${t('dash.setupText')}<//>`;
+}
+
 export function Dashboard() {
   const { t } = useI18n();
   const personas = useAsync(() => api.personas(), []);
@@ -37,6 +48,7 @@ export function Dashboard() {
           <a class="btn btn--primary" href=${href('/new')}><${Icon} name="plus" />${t('dash.new')}</a>`}
       </div>
 
+      <${SetupBanner} />
       <${ErrorNotice} error=${personas.error} />
       ${personas.loading && !personas.data && html`<p class="muted">${t('common.loading')}</p>`}
 

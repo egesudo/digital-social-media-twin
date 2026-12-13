@@ -812,3 +812,82 @@ optionally `--judge` (Haiku, < $0.01 extra). The report lands in `eval/reports/e
 **Also in this phase.** `scripts/check_channel.py` runs the real channel pipeline (link → list →
 transcripts → index → topic labels) on a throwaway DB and reports each step; the YouTube Data API key
 moved from the URL to the `X-Goog-Api-Key` header.
+
+## 19. Phase 6: setup and real-machine verification (2026-12-13)
+
+Decision (asked and answered): make the app installable and configurable by a non-developer on
+Windows, then verify end to end on the user's own PC. This cloud environment cannot do the last part:
+YouTube answers its data-centre IP with a CAPTCHA (`BLOCKED`), and it holds no Claude or YouTube key.
+
+**One-click start.** `baslat.bat` (ASCII, CRLF via `.gitattributes`) only bootstraps: it finds
+`py -3` or `python`, creates `.venv` on the first run and hands over to `scripts/launch.py`, which
+holds the logic so it can be tested. The launcher checks Python ≥ 3.11 and reinstalls
+`requirements.txt` whenever its SHA-256 differs from the stamp in `.venv` (so a `git pull` that adds a
+package is picked up). It binds **127.0.0.1 only**, at port 8000 or the next free one. If our own
+server already answers `/health` on the port (recognised by its JSON, not just an open port), it
+opens the browser instead of starting a second copy. Once the server is healthy it opens the browser
+at `#/setup` while either key is missing. Loopback health probes bypass any system proxy.
+
+**Keys from the UI** (`setup_service.py`, `api/setup_routes.py`, `env_file.py`). `POST
+/api/v1/setup/keys` validates the shape: printable ASCII, 20–300 characters, the `sk-ant-` or `AIza`
+prefix. It then writes the key to `.env` and applies it to the running clients, so no restart is
+needed:
+
+- `ClaudeClient.set_api_key` drops the cached SDK client;
+- `YouTubeDataApiClient.set_key`;
+- the classifier and chat read `llm.configured` on every call, so they follow.
+
+The `.env` update keeps comments, unrelated lines and CRLF endings. It removes duplicates and other
+spellings of the key (pydantic-settings matches names case-insensitively), drops a Notepad BOM (it
+would otherwise become part of the first key name) and replaces the file atomically. An empty
+`clear` entry removes a key. Responses never contain a key, only `…` plus its last 4 characters and
+its source:
+
+- `.env`;
+- an OS environment variable, reported separately because it overrides `.env` at the next start;
+- an `ant auth login` profile.
+
+**Who may call it.** Every `/api/v1/setup/*` route depends on `local_only`:
+
+- the TCP peer must be loopback, which stops LAN clients even if someone starts uvicorn with
+  `--host 0.0.0.0`;
+- the `Host` header must be `localhost`, `127.0.0.1` or `::1`, which stops DNS rebinding;
+- an `Origin` header, if present, must equal the request's own origin, which stops CSRF from
+  another site or another local port;
+- non-GET requests must be `application/json`, so a plain cross-site form cannot reach the handler.
+
+Refusals are `403 FORBIDDEN`, with the failed check in `details.reason`.
+
+**Connection tests**, each reporting the same error codes the rest of the app uses:
+
+- **Claude:** one Haiku request with a one-field schema, recorded in `llm_calls` as `healthcheck`.
+- **YouTube key:** `channels.list` for a fixed public channel (1 quota unit).
+- **Captions:** fetches one video's transcript through the production provider and cleaning pipeline
+  and stores nothing. For a channel link it uses the newest upload (`list_channel_videos(ref, 1)`). It
+  returns the language, auto/manual flag, line count and first 3 lines.
+- **Models:** a background thread warms the embedder and reranker (the first run downloads them).
+  `/status` reports `idle | running | done | error` and whether each model is loaded.
+
+**UI.** `#/setup` is a numbered list because the steps really are a sequence. Saving a key runs its
+test straight away. The caption sample is set on midnight like the other verbatim source text. The
+dashboard shows a banner while a key is missing, and the top bar links to Setup. Error messages that
+used to say "edit .env and restart" now point to the Setup page.
+
+**Checks run here:**
+
+- 289 tests (32 new: `.env` editing incl. CRLF/BOM/duplicates, every guard refusal, same-origin and
+  IPv6 loopback allowed, hot swap without echoing keys, all four tests incl. error paths, the
+  launcher's stamp, port and health logic); ruff clean.
+- Playwright + axe (WCAG 2.1 AA) on Setup and the dashboard at 1280 px and 390 px: no violations, no
+  console errors.
+- A live run against the real Google API with a well-formed fake key: the setup page showed "YouTube
+  API key invalid". The key never appeared in the DOM, and removing it restored the CRLF `.env` byte
+  for byte.
+- `launch.py`: started on 127.0.0.1:8000, sent `#/setup`; a second run detected it and exited.
+
+**Not verified here** (needs the user's machine; checklist in the README):
+
+- real caption fetches;
+- a real Claude call;
+- the model download from the Setup button on Windows;
+- `baslat.bat` itself, which can only run on Windows.

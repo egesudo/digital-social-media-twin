@@ -43,6 +43,7 @@ class HashingEmbedder:
     def __init__(self, dim: int = 512):
         self.dim = dim
         self.name = f"hashing-char3-{dim}"
+        self.loaded = True  # nothing to download
 
     def _vec(self, text: str) -> np.ndarray:
         v = np.zeros(self.dim, dtype=np.float32)
@@ -76,6 +77,10 @@ class FastEmbedEmbedder:
         self._batch_size = batch_size
         self._model = None
         self._lock = threading.Lock()  # one inference at a time: worker + API share it
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
 
     def _load(self):
         if self._model is None:

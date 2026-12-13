@@ -10,8 +10,9 @@ import { Library } from './pages/Library.js';
 import { NewPersona } from './pages/NewPersona.js';
 import { PersonaShell } from './pages/PersonaShell.js';
 import { Profile } from './pages/Profile.js';
+import { Setup } from './pages/Setup.js';
 
-function TopBar() {
+function TopBar({ route }) {
   const { t, lang, setLang } = useI18n();
   return html`
     <header class="topbar">
@@ -24,6 +25,8 @@ function TopBar() {
           </svg>
           <span>Digital Twin</span>
         </a>
+        <a class="topbar__link" href=${href('/setup')}
+          aria-current=${route.name === 'setup' ? 'page' : undefined}>${t('nav.setup')}</a>
         <div class="langs" role="group" aria-label=${t('nav.language')}>
           ${LANGS.map((l) => html`
             <button type="button" class="langs__btn" aria-pressed=${l === lang ? 'true' : 'false'}
@@ -38,6 +41,7 @@ function Page({ route }) {
   switch (route.name) {
     case 'dashboard': return html`<${Dashboard} />`;
     case 'new': return html`<${NewPersona} />`;
+    case 'setup': return html`<${Setup} />`;
     case 'chat': return html`<${PersonaShell} id=${route.id} active="chat">
       ${(p) => html`<${Chat} persona=${p} cid=${route.cid} />`}<//>`;
     case 'library': return html`<${PersonaShell} id=${route.id} active="library">
@@ -78,7 +82,7 @@ function App() {
   return html`
     <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); mainRef.current.focus(); }}>
       ${t('nav.skip')}</a>
-    <${TopBar} />
+    <${TopBar} route=${route} />
     <main id="main" class="main" ref=${mainRef} tabindex="-1"><${Page} route=${route} /></main>`;
 }
 
@@ -92,6 +96,7 @@ function Root({ lang: lang0, dict: dict0 }) {
     t,
     lang,
     health: health.data,
+    reloadHealth: health.reload,
     async setLang(next) {
       setDict(await loadLang(next));
       setLangState(next);

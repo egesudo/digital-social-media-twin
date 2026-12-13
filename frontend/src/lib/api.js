@@ -37,6 +37,14 @@ const enc = encodeURIComponent;
 export const api = {
   health: () => request('GET', '/health'),
 
+  // setup screen (answers only from this computer; keys are never sent back)
+  setupStatus: () => request('GET', '/setup/status'),
+  saveKeys: (body) => request('POST', '/setup/keys', body),
+  testClaude: () => request('POST', '/setup/test/claude', {}),
+  testYoutube: (url) => request('POST', '/setup/test/youtube', url ? { url } : {}),
+  testTranscript: (url) => request('POST', '/setup/test/transcript', { url }),
+  prepareModels: () => request('POST', '/setup/models/prepare', {}),
+
   personas: () => request('GET', '/personas'),
   persona: (id) => request('GET', `/personas/${enc(id)}`),
   createPersona: (body) => request('POST', '/personas', body),

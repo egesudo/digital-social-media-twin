@@ -37,6 +37,10 @@ class FastEmbedReranker:
         self._model = None
         self._lock = threading.Lock()
 
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
     def _load(self):
         if self._model is None:
             try:

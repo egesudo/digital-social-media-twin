@@ -97,6 +97,13 @@ a:hover { color: var(--cobalt-deep); text-decoration-thickness: 2px; }
 .brand:hover { color: var(--cream); }
 .brand__mark { color: var(--cobalt); flex: none; }
 
+.topbar__link {
+  margin-left: auto; color: var(--cream); font-size: var(--t-xs); font-weight: 600;
+  padding: 6px 4px; text-decoration: none; border-bottom: 2px solid transparent;
+}
+.topbar__link:hover { color: var(--cream); text-decoration: none; border-bottom-color: #4a463d; }
+.topbar__link[aria-current='page'] { border-bottom-color: var(--cream); }
+
 .langs { display: inline-flex; border: 1px solid #4a463d; border-radius: var(--r-pill); padding: 2px; }
 .langs__btn {
   border: 0; background: none; cursor: pointer; border-radius: var(--r-pill);
@@ -557,4 +564,50 @@ a.ts:hover { border-color: var(--cobalt); background: var(--cobalt-mist); color:
   .switch__track { border: 1px solid CanvasText; }
   .switch input:checked + .switch__track { background: Highlight; }
   .tag.is-on { border: 2px solid Highlight; }
+}
+
+/* ---------- setup ----------
+   The steps are a real sequence, so they are numbered; the numeral, set in the persona's
+   serif, is the one large thing on the page. Caption samples sit on midnight like
+   subtitles, the same voice the source has everywhere else. */
+.steps { counter-reset: step; border-top: 1px solid var(--line); }
+.step {
+  counter-increment: step; position: relative; display: grid; gap: 12px;
+  padding: 24px 0 28px 64px; border-bottom: 1px solid var(--line);
+}
+.step::before {
+  content: counter(step); position: absolute; left: 0; top: 14px;
+  font: 400 var(--t-2xl)/1 var(--font-voice); color: var(--cobalt); font-variant-numeric: lining-nums;
+}
+.step__title { font: 600 var(--t-l)/1.25 var(--font-ui); }
+.step__text { color: var(--umber); max-width: var(--measure); }
+.step__state { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.step__state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--edge); flex: none; }
+.step__state--ok::before { background: var(--cobalt); border-color: var(--cobalt); }
+.step__actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.keyform__row { display: flex; gap: 10px; flex-wrap: wrap; }
+.keyform__row .input { flex: 1 1 240px; min-width: 0; }
+
+.captions {
+  background: var(--ink); color: var(--cream); border-radius: var(--r-m);
+  padding: 14px 18px; display: grid; gap: 6px; font-size: var(--t-s);
+}
+.captions__line { display: grid; grid-template-columns: 56px 1fr; gap: 10px; }
+.captions__time { font-variant-numeric: tabular-nums; color: #b9b2a3; }
+
+.facts { display: grid; gap: 0; border-top: 1px solid var(--line); }
+.facts__row {
+  display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 12px;
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+}
+.facts dt { color: var(--umber); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.facts__mono { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.facts__ok { color: var(--cobalt-deep); font-weight: 600; }
+.setup__done { margin: 24px 0 0; }
+.system { margin-top: 40px; }
+
+@media (max-width: 560px) {
+  .step { padding-left: 0; padding-top: 56px; }
+  .facts__row { grid-template-columns: 1fr; gap: 2px; }
 }

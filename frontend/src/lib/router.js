@@ -6,6 +6,7 @@ function parse(hash) {
   const [a, id, b, cid] = parts;
   if (parts.length === 0) return { name: 'dashboard' };
   if (a === 'new' && parts.length === 1) return { name: 'new' };
+  if (a === 'setup' && parts.length === 1) return { name: 'setup' };
   if (a === 'p' && id) {
     if (!b) return { name: 'chat', id };
     if (b === 'chat' && cid) return { name: 'chat', id, cid };

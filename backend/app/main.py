@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .api.chat_routes import router as chat_router
 from .api.routes import router
+from .api.setup_routes import router as setup_router
 from .config import PROJECT_ROOT, Settings, get_settings
 from .container import Container, build_container
 from .errors import AppError, ErrorCode
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
 
     app.include_router(router)
     app.include_router(chat_router)
+    app.include_router(setup_router)
 
     frontend = PROJECT_ROOT / "frontend"
     if (frontend / "index.html").exists():

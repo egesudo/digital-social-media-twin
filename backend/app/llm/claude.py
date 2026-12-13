@@ -92,6 +92,21 @@ class ClaudeClient:
     def configured(self) -> bool:
         return bool(self._api_key) or self._sdk_credentials or self._client is not None
 
+    @property
+    def credential_source(self) -> str | None:
+        if self._api_key:
+            return "api_key"
+        if self._sdk_credentials:
+            return "sdk_profile"
+        return "client" if self._client is not None else None
+
+    def set_api_key(self, api_key: str | None) -> None:
+        """Swap the key at runtime (setup screen). The next request builds a new SDK
+        client; requests already in flight finish with the old one."""
+        self._api_key = api_key or None
+        self._client = None
+        self._sdk_credentials = not self._api_key and sdk_credentials_available()
+
     def _sdk(self):
         if self._client is None:
             opts = {"timeout": self._timeout, "max_retries": self._max_retries}
